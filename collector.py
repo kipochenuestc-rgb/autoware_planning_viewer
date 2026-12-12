@@ -10,6 +10,7 @@ from pathlib import Path
 import rclpy
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rosidl_runtime_py.utilities import get_message
+from composition_interfaces.srv import ListNodes
 
 OUTPUT = Path('/tmp/planner-web-state.json')
 
@@ -92,6 +93,24 @@ def main():
     subscriptions, samples, times = {}, {}, {}
     graph = {'nodes': [], 'topics': {}}
     errors = []
+    component_clients = {}
+    component_members = {}
+
+    def update_components(container):
+        if container not in component_clients:
+            component_clients[container] = node.create_client(ListNodes, container + '/_container/list_nodes')
+        client = component_clients[container]
+        if not client.service_is_ready():
+            return
+        future = client.call_async(ListNodes.Request())
+
+        def received(done):
+            try:
+                component_members[container] = list(done.result().full_node_names)
+            except Exception:
+                pass
+
+        future.add_done_callback(received)
     supported = {
         'Path', 'PathWithLaneId', 'Trajectory', 'LaneletRoute', 'RouteState',
         'Scenario', 'VelocityLimit', 'VelocityLimitClearCommand', 'PlanningFactorArray',
@@ -126,6 +145,8 @@ def main():
             except Exception:
                 continue
             kind = 'container' if 'container' in name else 'transform' if 'transform_listener' in name else 'module'
+            if kind == 'container':
+                update_components(full_name)
             nodes.append({'id': full_name, 'name': name, 'kind': kind,
                           'inputs': [t for t, _ in inputs], 'outputs': [t for t, _ in outputs],
                           'services': [{'name': t, 'types': types} for t, types in services
@@ -186,7 +207,7 @@ def main():
         for topic, sample in samples.items():
             recent = [t for t in times[topic] if now - t < 5]
             sample['hz'] = round((len(recent) - 1) / (recent[-1] - recent[0]), 1) if len(recent) > 1 else 0
-        state = dict(graph, updated_at=now, samples=samples, errors=errors,
+        state = dict(graph, updated_at=now, samples=samples, errors=errors, components=component_members,
                      subscription_count=len(subscriptions))
         temporary = OUTPUT.with_suffix('.tmp')
         temporary.write_text(json.dumps(state, ensure_ascii=False, allow_nan=False))

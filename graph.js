@@ -3,6 +3,13 @@ let graphSignature = '', graphNodes = [], graphEdges = [];
 let graphWidth = 1, graphHeight = 1, graphView = {x: 0, y: 0, scale: 1};
 let graphDrag = null, graphMoved = false;
 let boundaryListSignature = '';
+let componentSignature = '';
+const containerPalette = ['#2678b8', '#a65ab5', '#dc8431', '#269584', '#cf547c', '#6b70c9', '#8b9638'];
+function containerColor(id) {
+  const containers = Object.keys(state.components || {}).sort();
+  const index = containers.findIndex(key => key === id || state.components[key].includes(id));
+  return index < 0 ? '' : containerPalette[index % containerPalette.length];
+}
 const graphSvg = $('node-graph'), graphLayer = $('graph-transform');
 const coreNodes = new Set(['mission_planner', 'behavior_path_planner',
   'behavior_velocity_planner', 'elastic_band_smoother', 'path_optimizer',
@@ -46,9 +53,10 @@ function isGraphNoise(topic) {
 function refreshGraph() {
   if (!window.dagre || !state.nodes.length) return;
   refreshBoundaryLists();
+  refreshComponents();
   const showInfrastructure = $('graph-infra').checked, showDebug = $('graph-debug').checked;
   const full = $('graph-full').checked;
-  let nodes = state.nodes.filter(n => full ? showInfrastructure || n.kind === 'module' : coreNodes.has(n.name));
+  let nodes = state.nodes.filter(n => full ? showInfrastructure || n.kind === 'module' : coreNodes.has(n.name) || (showInfrastructure && n.kind !== 'module'));
   const names = new Map(nodes.map(n => [n.id, n.name]));
   const ids = new Set(nodes.map(n => n.id)), pairs = new Map();
   for (const [topic, info] of Object.entries(state.topics)) {
@@ -140,6 +148,21 @@ function refreshGraph() {
   });
   fitGraph(); highlightGraph();
 }
+function refreshComponents() {
+  const components = state.components || {};
+  const signature = JSON.stringify(components);
+  if (signature === componentSignature) return;
+  componentSignature = signature;
+  $('component-count').textContent = `(${Object.keys(components).length} 个)`;
+  $('component-list').innerHTML = Object.entries(components).map(([container, members]) =>
+    `<section class="component-card" style="--container-color:${containerColor(container)}"><strong>${esc(container.split('/').pop())}</strong><div>${members.map(id => {
+      const node = state.nodes.find(n => n.id === id);
+      return `<button data-component-node="${esc(id)}" title="${esc(id)}">${esc(catalog[node?.name]?.[0] || id.split('/').pop())}</button>`;
+    }).join('')}</div></section>`).join('') || '<div class="muted">正在查询组件装载关系…</div>';
+  document.querySelectorAll('[data-component-node]').forEach(button => button.onclick = () => {
+    if (state.nodes.some(n => n.id === button.dataset.componentNode)) chooseNode(button.dataset.componentNode);
+  });
+}
 function refreshBoundaryLists() {
   const lists = {input: [], output: []};
   for (const [topic, info] of Object.entries(state.topics)) {
@@ -171,7 +194,12 @@ function refreshBoundaryLists() {
   });
 }
 function highlightGraph() {
-  graphLayer.querySelectorAll('[data-graph-node]').forEach(el => el.classList.toggle('selected', el.dataset.graphNode === selectedNode));
+  graphLayer.querySelectorAll('[data-graph-node]').forEach(el => {
+    el.classList.toggle('selected', el.dataset.graphNode === selectedNode);
+    const color = containerColor(el.dataset.graphNode);
+    el.querySelector('rect').style.stroke = color;
+    if (color) el.querySelector('rect').style.strokeWidth = '3';
+  });
   graphLayer.querySelectorAll('[data-edge]').forEach(el => {
     const e = graphEdges[Number(el.dataset.edge)];
     const incoming = e.target === selectedNode, outgoing = e.source === selectedNode;
