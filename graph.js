@@ -11,7 +11,8 @@ const coreBoundary = new Set(['/map/vector_map', '/localization/kinematic_state'
   '/perception/object_recognition/objects', '/perception/traffic_light_recognition/traffic_signals',
   '/perception/traffic_light_recognition/traffic_light_groups', '/planning/trajectory']);
 const corePairs = new Set([
-  'mission_planner>route_selector', 'route_selector>behavior_path_planner',
+  'mission_planner>route_selector', 'mission_planner>behavior_path_planner',
+  'route_selector>behavior_path_planner',
   'behavior_path_planner>behavior_velocity_planner', 'behavior_velocity_planner>elastic_band_smoother',
   'elastic_band_smoother>path_optimizer', 'path_optimizer>motion_velocity_planner',
   'motion_velocity_planner>scenario_selector', 'scenario_selector>velocity_smoother',
