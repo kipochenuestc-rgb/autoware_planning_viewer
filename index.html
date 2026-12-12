@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Autoware · 规划观察台</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><div class="brand"><span class="brandmark">↗</span><div>Autoware <span class="muted">/ 规划观察台</span></div></div><div id="connection" class="status">连接中</div></header>
+<main>
+<section class="intro"><div><div class="eyebrow">PLANNING INSPECTOR</div><h1>从路线，到车辆下一步。</h1><p>点击模块，比较它收到的数据与发出的结果。</p></div><div id="overview" class="overview"></div></section>
+<section class="hd-panel" id="hd-panel">
+<div class="graph-toolbar"><div><h2>HD Map · 规划结果叠加</h2><span id="hd-status" class="muted">正在读取新宿 Lanelet2 地图</span></div><div class="graph-controls"><label><input type="checkbox" id="hd-follow" checked> 跟随本车</label><label><input type="checkbox" id="hd-bounds"> 可行驶边界</label><label><input type="checkbox" id="hd-stops" checked> 停车与决策点</label><button id="hd-fit-plan">规划范围</button><button id="hd-fit-map">整张地图</button><button id="hd-expand">展开地图</button></div></div>
+<div class="hd-content"><div class="hd-viewport" id="hd-viewport"><canvas id="hd-canvas"></canvas><div class="hd-coordinates" id="hd-coordinates">map 坐标系 · 单位 m</div><div class="hd-legend"><span>灰色 · 车道 / 路缘</span><span class="ego-line">本车</span><span class="object-line">感知目标 / 决策</span></div></div><aside class="hd-layers"><div class="hd-layer-top"><strong>规划图层</strong><div><button id="hd-main">主输出</button><button id="hd-all">全部</button><button id="hd-none">清空</button></div></div><p>不同颜色对应不同话题。点击名称检查消息，勾选控制叠加。</p><div id="hd-layer-list"></div></aside></div>
+<div class="graph-detail" id="hd-detail">滚轮缩放 · 拖动平移 · 点击路径查看距离最近的规划点</div>
+</section>
+<section class="graph-panel" id="graph-panel">
+<div class="graph-toolbar"><div><h2>Planning 节点连接图</h2><span id="graph-count" class="muted"></span></div><div class="graph-controls"><label><input type="checkbox" id="graph-full"> 完整节点</label><label><input type="checkbox" id="graph-boundary" checked> Planning 边界输入输出</label><label><input type="checkbox" id="graph-focus"> 聚焦当前节点</label><label><input type="checkbox" id="graph-infra"> 容器与 TF 节点</label><label><input type="checkbox" id="graph-debug"> 诊断与调试连接</label><button id="graph-fit">适应窗口</button><button id="graph-expand">展开</button></div></div>
+<div class="planning-boundary-lists"><section class="boundary-input-list"><h3>→ 整个 Planning 的外部输入 <span id="boundary-input-count"></span></h3><div id="boundary-input-list"></div></section><section class="boundary-output-list"><h3>整个 Planning 的对外输出 → <span id="boundary-output-count"></span></h3><div id="boundary-output-list"></div></section></div><div class="graph-stage" id="graph-stage"><svg id="node-graph" aria-label="规划节点与 ROS 话题连接图"><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#9bafa6"/></marker><marker id="arrow-output" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#d94b45"/></marker><marker id="arrow-external-input" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#3478c5"/></marker><marker id="arrow-input" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#087f69"/></marker></defs><g id="graph-transform"></g></svg><div class="graph-direction-legend"><span class="external-input-key">外部输入</span><span class="planning-key">Planning 节点</span><span class="output-key">对外输出</span><span>粗线 · Planning 边界连接</span></div><div class="graph-help">滚轮缩放 · 拖动平移 · 点击节点查看模块 · 点击连线查看话题</div></div>
+<div id="graph-detail" class="graph-detail">默认显示核心规划主链与主要外部数据。勾选“完整节点”可展开辅助模块和其他连接。</div>
+</section>
+<section class="workspace" id="module-workspace">
+<aside><div class="section-label">规划流程 <span id="node-count"></span></div><nav id="pipeline"></nav><details class="other"><summary>其他规划模块</summary><nav id="other-nodes"></nav></details><details class="other"><summary>容器与坐标变换</summary><nav id="infra-nodes"></nav></details></aside>
+<article>
+<div id="module-heading"></div>
+<div class="io-grid"><section><h3><span class="dot input"></span>输入 <small>订阅话题</small></h3><div id="inputs" class="topic-list"></div></section><section><h3><span class="dot output"></span>输出 <small>发布话题</small></h3><div id="outputs" class="topic-list"></div></section></div>
+<div class="topic-toolbar"><div><span class="eyebrow" id="direction">输出消息</span><h2 id="topic-title">等待选择</h2></div><label><input type="checkbox" id="pause"> 暂停画面</label></div>
+<p id="topic-path" class="mono"></p><div id="topic-metrics" class="metrics"></div>
+<div class="chart-grid"><section class="panel"><h3>路径平面图 <small>同一 map 坐标系</small></h3><canvas id="path-chart"></canvas><div class="legend"><span class="input-line">模块输入</span><span class="output-line">模块输出</span><span class="ego-line">本车</span><span class="object-line">障碍物</span></div></section><section class="panel"><h3>沿路径的目标速度 <small>m/s</small></h3><canvas id="speed-chart"></canvas><p class="chart-note" id="chart-note"></p></section></div>
+<section id="message-summary" class="panel summary-panel"></section>
+<details class="panel raw" open><summary>消息字段 <span id="raw-note">长数组显示总数和前 8 项</span></summary><pre id="raw-data"></pre></details>
+<details class="panel"><summary>该节点提供的服务</summary><div id="services" class="mono"></div></details>
+</article>
+</section>
+<footer>实时读取当前仿真 · 约每秒刷新一次 · 话题接口来自 ROS 图发现 <span id="last-update"></span></footer>
+</main>
+<script src="vendor/dagre.min.js"></script>
+<script src="app.js"></script>
+<script src="graph.js?v=core-view-3"></script>
+<script src="hdmap.js"></script>
+</body></html>

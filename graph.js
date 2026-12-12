@@ -1,0 +1,216 @@
+/* Layout is computed from the live ROS graph. No illustrative connections are added. */
+let graphSignature = '', graphNodes = [], graphEdges = [];
+let graphWidth = 1, graphHeight = 1, graphView = {x: 0, y: 0, scale: 1};
+let graphDrag = null, graphMoved = false;
+let boundaryListSignature = '';
+const graphSvg = $('node-graph'), graphLayer = $('graph-transform');
+const coreNodes = new Set(['mission_planner', 'route_selector', 'behavior_path_planner',
+  'behavior_velocity_planner', 'elastic_band_smoother', 'path_optimizer',
+  'motion_velocity_planner', 'scenario_selector', 'velocity_smoother', 'planning_validator']);
+const coreBoundary = new Set(['/map/vector_map', '/localization/kinematic_state',
+  '/perception/object_recognition/objects', '/perception/traffic_light_recognition/traffic_signals',
+  '/perception/traffic_light_recognition/traffic_light_groups', '/planning/trajectory']);
+const corePairs = new Set([
+  'mission_planner>route_selector', 'route_selector>behavior_path_planner',
+  'behavior_path_planner>behavior_velocity_planner', 'behavior_velocity_planner>elastic_band_smoother',
+  'elastic_band_smoother>path_optimizer', 'path_optimizer>motion_velocity_planner',
+  'motion_velocity_planner>scenario_selector', 'scenario_selector>velocity_smoother',
+  'velocity_smoother>planning_validator',
+]);
+function coreBoundaryConsumer(topic, name) {
+  if (topic === '/map/vector_map') return name === 'mission_planner';
+  if (topic === '/localization/kinematic_state') return name === 'behavior_path_planner';
+  if (topic === '/perception/object_recognition/objects') return ['behavior_path_planner', 'motion_velocity_planner'].includes(name);
+  return name === 'behavior_velocity_planner';
+}
+
+function applyGraphView() {
+  graphLayer.setAttribute('transform', `translate(${graphView.x} ${graphView.y}) scale(${graphView.scale})`);
+}
+function fitGraph() {
+  const width = graphSvg.clientWidth, height = graphSvg.clientHeight;
+  graphView.scale = Math.min((width - 60) / graphWidth, (height - 60) / graphHeight, 1.3);
+  graphView.x = (width - graphWidth * graphView.scale) / 2;
+  graphView.y = (height - graphHeight * graphView.scale) / 2;
+  applyGraphView();
+}
+function graphTopicLabel(topics) {
+  const name = topics.find(t => isGeometry(t)) || topics[0];
+  return short(name) + (topics.length > 1 ? ` +${topics.length - 1}` : '');
+}
+function isGraphNoise(topic) {
+  return isNoise(topic) || topic.includes('/processing_time') || topic.includes('/cooperate_status/') ||
+    topic.includes('/auto_mode_status/') || topic.includes('/planning_factors/') ||
+    topic.includes('/path_candidate/') || topic.includes('/path_reference/');
+}
+function refreshGraph() {
+  if (!window.dagre || !state.nodes.length) return;
+  refreshBoundaryLists();
+  const showInfrastructure = $('graph-infra').checked, showDebug = $('graph-debug').checked;
+  const full = $('graph-full').checked;
+  let nodes = state.nodes.filter(n => full ? showInfrastructure || n.kind === 'module' : coreNodes.has(n.name));
+  const names = new Map(nodes.map(n => [n.id, n.name]));
+  const ids = new Set(nodes.map(n => n.id)), pairs = new Map();
+  for (const [topic, info] of Object.entries(state.topics)) {
+    if (!showDebug && isGraphNoise(topic)) continue;
+    for (const source of info.publishers) for (const target of info.subscribers) {
+      if (!ids.has(source) || !ids.has(target) || source === target) continue;
+      if (!full && !corePairs.has(names.get(source) + '>' + names.get(target))) continue;
+      const key = source + '\n' + target;
+      if (!pairs.has(key)) pairs.set(key, {source, target, topics: []});
+      pairs.get(key).topics.push(topic);
+    }
+  }
+  let edges = [...pairs.values()];
+  const planningIds = new Set(nodes.map(n => n.id));
+  if ($('graph-boundary').checked) {
+    for (const [topic, info] of Object.entries(state.topics)) {
+      if (isGraphNoise(topic)) continue;
+      if (!full && !coreBoundary.has(topic)) continue;
+      const incoming = info.external_publishers?.length && info.subscribers.some(id => planningIds.has(id));
+      const outgoing = info.external_subscribers?.length && info.publishers.some(id => planningIds.has(id));
+      for (const role of ['input', 'output']) {
+        if (role === 'input' ? !incoming : !outgoing) continue;
+        const id = `boundary-${role}:${topic}`;
+        nodes.push({id, name: topic, kind: 'boundary', role,
+          peers: role === 'input' ? info.external_publishers : info.external_subscribers});
+        const peers = role === 'input' ? info.subscribers : info.publishers;
+        for (const peer of peers.filter(p => planningIds.has(p))) {
+          if (!full && role === 'input' && !coreBoundaryConsumer(topic, names.get(peer))) continue;
+          edges.push({source: role === 'input' ? id : peer,
+            target: role === 'input' ? peer : id, topics: [topic], boundary: role});
+        }
+      }
+    }
+  }
+  if ($('graph-focus').checked) {
+    edges = edges.filter(e => e.source === selectedNode || e.target === selectedNode);
+    const neighbors = new Set([selectedNode, ...edges.flatMap(e => [e.source, e.target])]);
+    nodes = nodes.filter(n => neighbors.has(n.id));
+  }
+  const nextSignature = JSON.stringify([nodes.map(n => n.id), edges, showInfrastructure, showDebug]);
+  if (nextSignature === graphSignature) { highlightGraph(); return; }
+  graphSignature = nextSignature;
+  graphNodes = nodes; graphEdges = edges;
+  const layout = new dagre.graphlib.Graph();
+  layout.setGraph({rankdir: 'LR', nodesep: 44, ranksep: 150, marginx: 24, marginy: 24});
+  layout.setDefaultEdgeLabel(() => ({}));
+  for (const n of nodes) layout.setNode(n.id, {width: 236, height: 74});
+  for (const edge of edges) layout.setEdge(edge.source, edge.target, {width: 130, height: 20});
+  dagre.layout(layout);
+  graphWidth = layout.graph().width; graphHeight = layout.graph().height;
+  const paths = edges.map((edge, index) => {
+    const geometry = layout.edge(edge.source, edge.target);
+    const d = geometry.points.map((p, i) => `${i ? 'L' : 'M'} ${p.x} ${p.y}`).join(' ');
+    return `<g class="graph-edge" data-edge="${index}"><path class="edge-visible" d="${d}" marker-end="url(#arrow)"/><path class="edge-hit" d="${d}"/><rect x="${geometry.x - 88}" y="${geometry.y - 11}" width="176" height="22" rx="4"/><text x="${geometry.x}" y="${geometry.y + 4}" text-anchor="middle">${esc(graphTopicLabel(edge.topics))}</text><title>${esc(edge.topics.join('\n'))}</title></g>`;
+  }).join('');
+  const boxes = nodes.map(n => {
+    const p = layout.node(n.id), title = n.kind === 'boundary' ? (n.role === 'input' ? 'Planning 外部输入' : 'Planning 对外输出') : catalog[n.name]?.[0] || (n.kind === 'container' ? '组件容器' : '坐标变换监听');
+    const label = n.kind === 'boundary' ? short(n.name) : n.name;
+    const name = label.length > 32 ? label.slice(0, 29) + '…' : label;
+    return `<g class="graph-node ${n.kind} ${n.role || ''}" data-graph-node="${esc(n.id)}" transform="translate(${p.x - 118} ${p.y - 37})" tabindex="0" role="button" aria-label="${esc(title)}"><rect width="236" height="74" rx="9"/><text x="16" y="30" class="graph-title">${esc(title)}</text><text x="16" y="52" class="graph-name">${esc(name)}</text><title>${esc(n.name)}</title></g>`;
+  }).join('');
+  graphLayer.innerHTML = paths + boxes;
+  $('graph-count').textContent = `${full ? '完整视图' : '主链视图（显示主要连接）'} · ${nodes.length} 个节点 · ${edges.length} 组连接`;
+  graphLayer.querySelectorAll('[data-graph-node]').forEach(el => {
+    const select = () => {
+      if (graphMoved) return;
+      const n = nodes.find(n => n.id === el.dataset.graphNode);
+      if (n.kind === 'boundary') {
+        $('graph-detail').innerHTML = `<strong>${n.role === 'input' ? 'Planning 外部输入' : 'Planning 对外输出'}</strong> · ${esc(n.name)}<br>${n.role === 'input' ? '外部发布节点' : '外部订阅节点'} · ${esc(n.peers.join(' · '))}`;
+        return;
+      }
+      chooseNode(n.id); highlightGraph();
+      $('graph-detail').innerHTML = `<strong>${esc(catalog[n.name]?.[0] || n.name)}</strong> · ${n.inputs.length} 个输入话题 · ${n.outputs.length} 个输出话题 <button id="graph-go-module">查看下方模块详情 ↓</button>`;
+      $('graph-go-module').onclick = () => $('module-workspace').scrollIntoView({behavior: 'smooth'});
+    };
+    el.onclick = select;
+    el.onkeydown = event => { if (event.key === 'Enter') select(); };
+  });
+  graphLayer.querySelectorAll('[data-edge]').forEach(el => el.onclick = () => {
+    if (graphMoved) return;
+    const edge = edges[Number(el.dataset.edge)];
+    const source = nodes.find(n => n.id === edge.source), target = nodes.find(n => n.id === edge.target);
+    $('graph-detail').innerHTML = `<strong>${esc(source.name)} → ${esc(target.name)}</strong><div class="graph-topic-buttons">${edge.topics.map((topic, i) => `<button data-edge-topic="${i}">${esc(topic)}</button>`).join('')}</div>`;
+    $('graph-detail').querySelectorAll('[data-edge-topic]').forEach(button => button.onclick = () => {
+      const input = edge.boundary === 'input';
+      chooseNode(input ? edge.target : edge.source); selectedTopic = edge.topics[Number(button.dataset.edgeTopic)]; direction = input ? 'inputs' : 'outputs'; render(); highlightGraph();
+      $('module-workspace').scrollIntoView({behavior: 'smooth'});
+    });
+  });
+  fitGraph(); highlightGraph();
+}
+function refreshBoundaryLists() {
+  const lists = {input: [], output: []};
+  for (const [topic, info] of Object.entries(state.topics)) {
+    if (isGraphNoise(topic)) continue;
+    if (!$('graph-full').checked && !coreBoundary.has(topic)) continue;
+    if (info.external_publishers?.length && info.subscribers.length) lists.input.push(topic);
+    if (info.external_subscribers?.length && info.publishers.length) lists.output.push(topic);
+  }
+  const signature = JSON.stringify(lists);
+  if (signature === boundaryListSignature) return;
+  boundaryListSignature = signature;
+  for (const role of ['input', 'output']) {
+    $(`boundary-${role}-count`).textContent = `(${lists[role].length} 个话题)`;
+    $(`boundary-${role}-list`).innerHTML = lists[role].map((topic, i) =>
+      `<button data-boundary-role="${role}" data-boundary-index="${i}">${esc(topic)}</button>`
+    ).join('') || '<span class="muted">正在发现外部接口…</span>';
+  }
+  document.querySelectorAll('[data-boundary-role]').forEach(button => button.onclick = () => {
+    const role = button.dataset.boundaryRole;
+    const topic = lists[role][Number(button.dataset.boundaryIndex)], info = state.topics[topic];
+    const internal = (role === 'input' ? info.subscribers : info.publishers).find(id => state.nodes.some(n => n.id === id));
+    if (internal) {
+      chooseNode(internal); selectedTopic = topic; direction = role === 'input' ? 'inputs' : 'outputs'; render();
+    }
+    $('graph-boundary').checked = true;
+    $('graph-focus').checked = true;
+    refreshGraph();
+    $('graph-detail').innerHTML = `<strong>${role === 'input' ? '外部输入 → Planning' : 'Planning → 外部输出'}</strong> · ${esc(topic)}<br>${esc((role === 'input' ? info.external_publishers : info.external_subscribers).join(' · '))}`;
+  });
+}
+function highlightGraph() {
+  graphLayer.querySelectorAll('[data-graph-node]').forEach(el => el.classList.toggle('selected', el.dataset.graphNode === selectedNode));
+  graphLayer.querySelectorAll('[data-edge]').forEach(el => {
+    const e = graphEdges[Number(el.dataset.edge)];
+    const incoming = e.target === selectedNode, outgoing = e.source === selectedNode;
+    el.classList.toggle('incoming', incoming);
+    el.classList.toggle('outgoing', outgoing);
+    el.classList.toggle('boundary-input', e.boundary === 'input');
+    el.classList.toggle('boundary-output', e.boundary === 'output');
+    const marker = e.boundary === 'input' ? 'arrow-external-input' : e.boundary === 'output' ? 'arrow-output' : incoming ? 'arrow-input' : outgoing ? 'arrow-output' : 'arrow';
+    el.querySelector('.edge-visible').setAttribute('marker-end', `url(#${marker})`);
+  });
+}
+graphSvg.addEventListener('wheel', event => {
+  event.preventDefault(); const rect = graphSvg.getBoundingClientRect();
+  const x = event.clientX - rect.left, y = event.clientY - rect.top;
+  const scale = Math.min(3, Math.max(.08, graphView.scale * Math.exp(-event.deltaY * .0015)));
+  graphView.x = x - (x - graphView.x) * scale / graphView.scale;
+  graphView.y = y - (y - graphView.y) * scale / graphView.scale;
+  graphView.scale = scale; applyGraphView();
+}, {passive: false});
+graphSvg.addEventListener('pointerdown', event => {
+  if(event.button !== 0)return;
+  graphDrag = {x: event.clientX, y: event.clientY, originX: graphView.x, originY: graphView.y}; graphMoved = false;
+});
+window.addEventListener('pointermove', event => {
+  if (!graphDrag) return;
+  const dx = event.clientX - graphDrag.x, dy = event.clientY - graphDrag.y;
+  if (Math.hypot(dx, dy) > 4) graphMoved = true;
+  if (graphMoved) { graphView.x = graphDrag.originX + dx; graphView.y = graphDrag.originY + dy; applyGraphView(); }
+});
+window.addEventListener('pointerup', () => {graphDrag = null;});
+$('graph-fit').onclick = fitGraph;
+$('graph-infra').onchange = refreshGraph;
+$('graph-debug').onchange = refreshGraph;
+$('graph-boundary').onchange = refreshGraph;
+$('graph-full').onchange = refreshGraph;
+$('graph-focus').onchange = refreshGraph;
+$('graph-expand').onclick = () => {
+  const expanded = $('graph-panel').classList.toggle('expanded');
+  $('graph-expand').textContent = expanded ? '收起' : '展开'; requestAnimationFrame(fitGraph);
+};
+window.addEventListener('resize', fitGraph);
+setInterval(refreshGraph, 1200);
