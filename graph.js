@@ -4,15 +4,14 @@ let graphWidth = 1, graphHeight = 1, graphView = {x: 0, y: 0, scale: 1};
 let graphDrag = null, graphMoved = false;
 let boundaryListSignature = '';
 const graphSvg = $('node-graph'), graphLayer = $('graph-transform');
-const coreNodes = new Set(['mission_planner', 'route_selector', 'behavior_path_planner',
+const coreNodes = new Set(['mission_planner', 'behavior_path_planner',
   'behavior_velocity_planner', 'elastic_band_smoother', 'path_optimizer',
   'motion_velocity_planner', 'scenario_selector', 'velocity_smoother', 'planning_validator']);
 const coreBoundary = new Set(['/map/vector_map', '/localization/kinematic_state',
   '/perception/object_recognition/objects', '/perception/traffic_light_recognition/traffic_signals',
   '/perception/traffic_light_recognition/traffic_light_groups', '/planning/trajectory']);
 const corePairs = new Set([
-  'mission_planner>route_selector', 'mission_planner>behavior_path_planner',
-  'route_selector>behavior_path_planner',
+  'mission_planner>behavior_path_planner',
   'behavior_path_planner>behavior_velocity_planner', 'behavior_velocity_planner>elastic_band_smoother',
   'elastic_band_smoother>path_optimizer', 'path_optimizer>motion_velocity_planner',
   'motion_velocity_planner>scenario_selector', 'scenario_selector>velocity_smoother',

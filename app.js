@@ -18,7 +18,7 @@ const catalog = {
   goal_pose_visualizer: ['目标显示', '显示路线终点', '发布目标位姿供可视化使用。', '将目标位姿提供给界面观察。'],
   autoware_hazard_lights_selector: ['危险警示灯选择', '输出警示灯指令', '根据规划状态生成危险警示灯命令。', '车辆信号需要随着规划行为变化。'],
 };
-const order = ['mission_planner','route_selector','behavior_path_planner','behavior_velocity_planner','elastic_band_smoother','path_optimizer','motion_velocity_planner','scenario_selector','velocity_smoother','planning_validator'];
+const order = ['mission_planner','behavior_path_planner','behavior_velocity_planner','elastic_band_smoother','path_optimizer','motion_velocity_planner','scenario_selector','velocity_smoother','planning_validator'];
 const $ = id => document.getElementById(id);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 let state = {nodes:[],topics:{},samples:{}}, selectedNode = '', selectedTopic = '', direction = 'outputs', signature = '';
