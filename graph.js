@@ -96,17 +96,29 @@ function refreshGraph() {
     const neighbors = new Set([selectedNode, ...edges.flatMap(e => [e.source, e.target])]);
     nodes = nodes.filter(n => neighbors.has(n.id));
   }
-  const nextSignature = JSON.stringify([nodes.map(n => n.id), edges, showInfrastructure, showDebug]);
+  const nextSignature = JSON.stringify([nodes.map(n => n.id), edges, showInfrastructure, showDebug, state.components]);
   if (nextSignature === graphSignature) { highlightGraph(); return; }
   graphSignature = nextSignature;
   graphNodes = nodes; graphEdges = edges;
-  const layout = new dagre.graphlib.Graph();
+  const layout = new dagre.graphlib.Graph({compound: true});
   layout.setGraph({rankdir: 'LR', nodesep: 44, ranksep: 150, marginx: 24, marginy: 24});
   layout.setDefaultEdgeLabel(() => ({}));
   for (const n of nodes) layout.setNode(n.id, {width: 236, height: 74});
+  const visibleIds = new Set(nodes.map(n => n.id));
+  const groups = Object.entries(state.components || {}).map(([container, members]) => ({
+    container, members: members.filter(id => visibleIds.has(id)), id: 'container-group:' + container,
+  })).filter(group => group.members.length);
+  for (const group of groups) {
+    layout.setNode(group.id, {label: group.container.split('/').pop(), clusterLabelPos: 'top'});
+    for (const member of group.members) layout.setParent(member, group.id);
+  }
   for (const edge of edges) layout.setEdge(edge.source, edge.target, {width: 130, height: 20});
   dagre.layout(layout);
   graphWidth = layout.graph().width; graphHeight = layout.graph().height;
+  const groupBoxes = groups.map(group => {
+    const p = layout.node(group.id), color = containerColor(group.container);
+    return `<g class="graph-container" data-container="${esc(group.container)}" transform="translate(${p.x - p.width / 2} ${p.y - p.height / 2})"><rect width="${p.width}" height="${p.height}" rx="14" fill="${color}" fill-opacity=".06" stroke="${color}" stroke-width="2" stroke-dasharray="8 4"/><text x="14" y="22" fill="${color}">${esc(group.container.split('/').pop())}</text><title>${esc(group.container)}</title></g>`;
+  }).join('');
   const paths = edges.map((edge, index) => {
     const geometry = layout.edge(edge.source, edge.target);
     const d = geometry.points.map((p, i) => `${i ? 'L' : 'M'} ${p.x} ${p.y}`).join(' ');
@@ -118,8 +130,8 @@ function refreshGraph() {
     const name = label.length > 32 ? label.slice(0, 29) + '…' : label;
     return `<g class="graph-node ${n.kind} ${n.role || ''}" data-graph-node="${esc(n.id)}" transform="translate(${p.x - 118} ${p.y - 37})" tabindex="0" role="button" aria-label="${esc(title)}"><rect width="236" height="74" rx="9"/><text x="16" y="30" class="graph-title">${esc(title)}</text><text x="16" y="52" class="graph-name">${esc(name)}</text><title>${esc(n.name)}</title></g>`;
   }).join('');
-  graphLayer.innerHTML = paths + boxes;
-  $('graph-count').textContent = `${full ? '完整视图' : '主链视图（显示主要连接）'} · ${nodes.length} 个节点 · ${edges.length} 组连接`;
+  graphLayer.innerHTML = groupBoxes + paths + boxes;
+  $('graph-count').textContent = `${full ? '完整视图' : '主链视图（显示主要连接）'} · ${nodes.length} 个节点 · ${groups.length} 个容器分组 · ${edges.length} 组连接`;
   graphLayer.querySelectorAll('[data-graph-node]').forEach(el => {
     const select = () => {
       if (graphMoved) return;
