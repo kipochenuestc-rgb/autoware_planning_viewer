@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "$0")"
-container=autoware-planning-sim-d
+export PLANNER_CONTAINER=autoware-devel
+container=$PLANNER_CONTAINER
 if [[ $(docker inspect --format '{{.State.Running}}' "$container") != true ]]; then
   echo 'Start the planning simulator first.' >&2
   exit 1

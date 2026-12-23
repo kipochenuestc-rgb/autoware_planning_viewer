@@ -37,9 +37,13 @@
     <button data-tool="car" title="2D Dummy Car">小车</button>
     <button data-tool="bus" title="2D Dummy Bus">公交车</button>
     <label>目标速度 <input type="number" id="dummy-speed" min="0" max="30" step="0.1" value="0"> m/s</label>
+    <label title="仅对西侧三车道测试直路生效，自动沿车道方向摆正终点"><input id="snap-goal" type="checkbox" checked style="width:auto"> 直路终点居中</label>
+    <button id="map-run" disabled>▶ 运行</button>
+    <button id="map-stop">■ 停车</button>
+    <span id="drive-state" role="status">读取驾驶模式…</span>
     <button id="map-clear" title="Delete All Objects">清空模拟目标</button>
 </div>
-<div id="map-feedback" role="status">选择工具后，在地图上按住左键拖出朝向，松开发送。右键或 Esc 取消。</div>
+<div id="map-feedback" role="status">平移模式下，右键点击障碍物可编辑属性。放置目标时拖出朝向，右键或 Esc 取消。</div>
 <div class="hd-content"><div class="hd-viewport" id="hd-viewport"><canvas id="hd-canvas"></canvas><div class="hd-coordinates" id="hd-coordinates">map 坐标系 · 单位 m</div><div class="hd-legend"><span>灰色 · 车道 / 路缘</span><span class="ego-line">本车</span><span class="object-line">感知目标 / 决策</span></div></div><aside class="hd-layers"><section id="av-panel">
 <div class="av-top"><strong>静态绕障诊断</strong><span id="av-status">等待模块状态</span><span id="av-total"></span><span id="av-signals"></span></div>
 <div id="av-empty">等待感知数据…</div>
@@ -82,6 +86,29 @@
 </section>
 <footer>实时读取当前仿真 · 约每秒刷新一次 · 话题接口来自 ROS 图发现 <span id="last-update"></span></footer>
 </main>
+<dialog id="object-editor" aria-labelledby="object-title">
+    <form id="object-form">
+        <strong id="object-title">障碍物属性</strong>
+        <small id="object-id"></small>
+        <div class="object-grid">
+            <label>类型<select name="kind"><option value="car">小车</option><option value="bus">公交车</option><option value="pedestrian">行人</option></select></label>
+            <label>速度 (m/s)<input name="speed" type="number" min="0" max="30" step="any" required></label>
+            <label>朝向 (°)<input name="angle" type="number" min="-180" max="180" step="any" required></label>
+            <label>X (m)<input name="x" type="number" step="any" required></label>
+            <label>Y (m)<input name="y" type="number" step="any" required></label>
+            <label>长 (m)<input name="length" type="number" min="0.1" max="30" step="any" required></label>
+            <label>宽 (m)<input name="width" type="number" min="0.1" max="10" step="any" required></label>
+            <label>高 (m)<input name="height" type="number" min="0.1" max="10" step="any" required></label>
+        </div>
+        <small>正东为 0°，正北为 90°。速度设为 0 可使目标静止。</small>
+        <div id="object-result" role="status"></div>
+        <footer>
+            <button type="button" id="object-delete">删除此障碍物</button>
+            <button type="button" id="object-cancel">取消</button>
+            <button id="object-save">保存修改</button>
+        </footer>
+    </form>
+</dialog>
 <script src="vendor/dagre.min.js"></script>
 <script src="app.js"></script>
 <script src="graph.js?v=core-view-3"></script>

@@ -1,5 +1,6 @@
 """Local web server. Reads simulation snapshots and forwards parameter requests."""
 import json
+import os
 import subprocess
 import threading
 import time
@@ -9,25 +10,31 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+CONTAINER = os.environ.get('PLANNER_CONTAINER', 'autoware-devel')
 latest = {'updated_at': 0, 'nodes': [], 'topics': {}, 'samples': {}}
 error = '正在连接仿真容器'
 map_cache = None
 map_mtime = None
 param_lock = threading.Lock()
+drive_lock = threading.Lock()
 
 
 def load_map():
     global map_cache, map_mtime
-    path = ROOT.parent / 'map' / 'lanelet2_map.osm'
+    path = Path.home() / 'autoware_data/bpp_pass_run/map/lanelet2_map.osm'
     modified = path.stat().st_mtime
     if modified == map_mtime:
         return map_cache
     root = ET.parse(path).getroot()
+    # 当前仿真使用 MGRS 54SVE，取 UTM 54N 在该十万米网格中的局部坐标。
+    from pyproj import Transformer
+    project = Transformer.from_crs(4326, 32654, always_xy=True)
     nodes = {}
     for item in root.findall('node'):
         tags = {t.get('k'): t.get('v') for t in item.findall('tag')}
         if 'local_x' not in tags or 'local_y' not in tags:
-            continue
+            x, y = project.transform(float(item.get('lon')), float(item.get('lat')))
+            tags['local_x'], tags['local_y'] = x - 400000, y - 3900000
         nodes[item.get('id')] = [float(tags['local_x']), float(tags['local_y']), float(tags.get('ele', 0))]
     ways = {}
     for item in root.findall('way'):
@@ -61,11 +68,31 @@ def load_map():
     return map_cache
 
 
+motion_ready = threading.Condition()
+motion_packet = None
+
+
+def stream_motion():
+    """所有浏览器共享一条实时流；容器重启后自动重连。"""
+    global motion_packet
+    while True:
+        script = (ROOT / 'live_map.py').read_text(encoding='utf-8')
+        command = ['docker', 'exec', '-i', '-u', 'aw', CONTAINER, 'bash', '-c',
+                   'source /opt/autoware/setup.bash; exec python3 -u -c "$1"', 'live', script]
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+            for line in proc.stdout:
+                if line.startswith(b'{'):
+                    with motion_ready:
+                        motion_packet = line
+                        motion_ready.notify_all()
+        time.sleep(3)
+
+
 def poll():
     global latest, error
     while True:
         try:
-            result = subprocess.run(['docker', 'exec', 'autoware-planning-sim-d', 'cat',
+            result = subprocess.run(['docker', 'exec', CONTAINER, 'cat',
                                      '/tmp/planner-web-state.json'], capture_output=True, timeout=4)
             if result.returncode:
                 raise RuntimeError(result.stderr.decode(errors='replace').strip())
@@ -98,19 +125,20 @@ class Handler(SimpleHTTPRequestHandler):
                 raise ValueError("请求长度无效")
             req = json.loads(self.rfile.read(size))
             is_map = self.path == "/api/map-tool"
+            drive = is_map and req.get("action") in ("run", "stop")
             if is_map:
-                if error or time.time() - latest.get("updated_at", 0) > 6:
+                if req.get("action") != "stop" and (error or time.time() - latest.get("updated_at", 0) > 6):
                     raise ValueError("仿真数据已断开，请等待恢复后操作")
-                if req.get("action") != "clear":
+                if not drive and req.get("action") not in ("clear", "delete"):
                     x0, y0, x1, y1 = json.loads(load_map())["bounds"]
                     if not (x0 <= req["x"] <= x1 and y0 <= req["y"] <= y1):
                         raise ValueError("位置超出地图范围")
             elif req["node"] not in {item["id"] for item in latest["nodes"]} or error:
                 raise ValueError("规划节点不可用，请刷新")
-            with param_lock:
+            with drive_lock if drive else param_lock:
                 script = (ROOT / ("map_tools.py" if is_map else "ros_params.py")).read_text(encoding="utf-8")
                 proc = subprocess.run(
-                    ["docker", "exec", "-i", "-u", "aw", "autoware-planning-sim-d",
+                    ["docker", "exec", "-i", "-u", "aw", CONTAINER,
                      "bash", "-c", 'source /opt/autoware/setup.bash; exec python3 -c "$1"',
                      "params", script], input=json.dumps(req), capture_output=True,
                     text=True, timeout=18)
@@ -128,7 +156,24 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_motion(self):
+        """慢客户端只取最新位置，不排队重放过时的帧。"""
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/event-stream')
+        self.end_headers()
+        previous = None
+        try:
+            while True:
+                with motion_ready:
+                    changed = motion_ready.wait_for(lambda: motion_packet is not previous, timeout=2)
+                    previous = motion_packet
+                self.wfile.write(b'data: ' + previous + b'\n' if changed else b': waiting\n\n')
+        except (BrokenPipeError, ConnectionResetError):
+            return
+
     def do_GET(self):
+        if self.path == '/api/motion':
+            return self.send_motion()
         if self.path.split('?')[0] == '/api/map':
             try:
                 body = load_map()
@@ -157,5 +202,6 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 if __name__ == '__main__':
+    threading.Thread(target=stream_motion, daemon=True).start()
     threading.Thread(target=poll, daemon=True).start()
     ThreadingHTTPServer(('127.0.0.1', 8765), Handler).serve_forever()

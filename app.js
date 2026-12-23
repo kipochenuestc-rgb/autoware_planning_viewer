@@ -116,12 +116,13 @@ function draw(){
  const maxX=Math.max(1,...pts.map(p=>p[0])),maxY=Math.max(1,...pts.map(p=>p[1]));const trans=p=>[32+p[0]/maxX*(w-47),h-24-p[1]/maxY*(h-42)];
  line(c,av,trans,'#5685c7');line(c,bv,trans,'#087f69');c.fillStyle='#83938b';c.fillText(maxY.toFixed(1),4,16);c.fillText('0',13,h-20);c.fillText(maxX.toFixed(0)+' m',w-42,h-5);
 }
-async function poll(){try{const response=await fetch('/api/state',{cache:'no-store'});if(!response.ok)throw new Error(response.status);const next=await response.json();if($('pause').checked)return;state=next;
+async function poll(){try{const response=await fetch('/api/state',{cache:'no-store'});if(!response.ok)throw new Error(response.status);const next=await response.json();window.updateDrive?.(next);if($('pause').checked)return;state=next;
  const age=Date.now()/1000-(state.updated_at||0),connected=!state.connection_error&&age<5;
  $('connection').textContent=connected?'● 已连接实时仿真':`连接异常 · ${state.connection_error||'采样已过期'}`;$('connection').classList.toggle('bad',!connected);
  const ego=state.samples['/localization/kinematic_state']?.ego, factors=Object.entries(state.samples).filter(([t,s])=>t.startsWith('/planning/planning_factors/')&&Array.isArray(s.raw?.factors)&&s.raw.factors.some(f=>f.behavior===3)&&Date.now()/1000-s.received_at<3);
  $('overview').innerHTML=metric(state.nodes.filter(n=>n.kind==='module').length,'规划功能节点')+metric(ego?ego.speed.toFixed(2):'—','本车速度 m/s')+metric(factors.length,'当前停车约束');
  $('last-update').textContent=state.updated_at?new Date(state.updated_at*1000).toLocaleTimeString():'';
  const sig=state.nodes.map(n=>n.id).join('|');if(sig!==signature){signature=sig;if(!nodeInfo())selectedNode=state.nodes.find(n=>n.name==='behavior_path_planner')?.id||state.nodes[0]?.id||'';chooseNode(selectedNode);}else render();
- }catch(e){$('connection').textContent='无法连接网页服务';$('connection').classList.add('bad');}finally{setTimeout(poll,1000);}}
+ window.dispatchEvent(new Event('planning-update'));
+ }catch(e){window.updateDrive?.(null);$('connection').textContent='无法连接网页服务';$('connection').classList.add('bad');}finally{setTimeout(poll,1000);}}
 window.addEventListener('resize',draw);poll();

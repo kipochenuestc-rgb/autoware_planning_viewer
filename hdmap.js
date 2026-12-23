@@ -53,7 +53,12 @@ function hdFitPlan(){
 }
 function refreshHDLayers(){
   const topics=Object.keys(state.topics).filter(t=>t.startsWith('/planning/')&&isGeometry(t)&&state.topics[t].publishers.length).sort((a,b)=>cascadeRank(a)-cascadeRank(b)||a.localeCompare(b));
-  for(const topic of topics){if(!hdLayers.has(topic)){const index=hdLayers.size;hdLayers.set(topic,{enabled:true,color:hdColors[index%hdColors.length]});}}
+  for(const [index,topic] of topics.entries()){
+    const rank=cascadeRank(topic);
+    const color=rank<100 ? hdColors[rank] : topic.endsWith('/path_candidate/lane_change_left') ?
+      '#879521' : `hsl(${(index*137.508)%360} 64% 44%)`;
+    hdLayers.set(topic,{enabled:hdLayers.get(topic)?.enabled??true,color});
+  }
   for(const topic of hdLayers.keys())if(!topics.includes(topic))hdLayers.delete(topic);
   const signature=topics.map(t=>`${t}:${state.samples[t]?.points?.length??'-'}:${hdActivity(t).label}`).join('|')+selectedTopic+JSON.stringify(state.components);
   if(signature===hdLayerSignature)return;
@@ -95,25 +100,70 @@ function refreshHDLayers(){
     drawHD();
   });
 }
+const hdBoxes = new WeakMap();
+// 地图和轨迹数组在更新时整体替换，每个数组只计算一次包围盒。
 function hdVisible(points){
   const [w,h]=hdSize(),margin=40/hdView.scale;
   const left=hdView.x-w/hdView.scale/2-margin,right=hdView.x+w/hdView.scale/2+margin;
   const low=hdView.y-h/hdView.scale/2-margin,high=hdView.y+h/hdView.scale/2+margin;
-  const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
-  return Math.max(...xs)>=left&&Math.min(...xs)<=right&&Math.max(...ys)>=low&&Math.min(...ys)<=high;
+  if(!hdBoxes.has(points)){
+    const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
+    hdBoxes.set(points,[Math.min(...xs),Math.max(...xs),Math.min(...ys),Math.max(...ys)]);
+  }
+  const [x0,x1,y0,y1]=hdBoxes.get(points);
+  return x1>=left&&x0<=right&&y1>=low&&y0<=high;
 }
 function hdPolyline(ctx,points,color,width,dash=[]){
   if(!points?.length||!hdVisible(points))return;
   ctx.beginPath();points.forEach((p,i)=>{const [x,y]=hdScreen(p[0],p[1]);if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y);});
   ctx.strokeStyle=color;ctx.lineWidth=width;ctx.setLineDash(dash);ctx.stroke();ctx.setLineDash([]);
 }
+const roadLayer = document.createElement('canvas');
+let roadKey = '', framePending = false, liveFrame = {}, liveAt = -Infinity;
+// 暂停时冻结当前帧；实时流断开时自动回到原快照。
+function hdLive(){
+    return $('pause').checked || performance.now()-liveAt < 600 ? liveFrame : {};
+}
+
+// 将同一显示帧内的滚轮、拖动与数据更新合并成一次绘制。
 function drawHD(){
+    if(framePending || document.hidden) return;
+    framePending = true;
+    requestAnimationFrame(() => {
+        framePending = false;
+        paintHD();
+    });
+}
+
+// 仅在视角、路线或像素密度改变时重画静态道路。
+function drawRoads(output,route,dpr){
+    const key = [hdCanvas.width,hdCanvas.height,dpr,hdView.x,hdView.y,hdView.scale,route?.lane_ids].join(':');
+    if(key !== roadKey){
+        roadKey = key;
+        roadLayer.width = hdCanvas.width;
+        roadLayer.height = hdCanvas.height;
+        const ctx = roadLayer.getContext('2d');
+        ctx.setTransform(dpr,0,0,dpr,0,0);
+        paintRoads(ctx,route);
+    }
+    output.drawImage(roadLayer,0,0,roadLayer.width/dpr,roadLayer.height/dpr);
+}
+
+// 叠加实时车辆和低频规划数据。
+function paintHD(){
   const [w,h]=hdSize();if(w===0||h===0)return;
   const dpr=devicePixelRatio||1;
   if(hdCanvas.width!==Math.round(w*dpr)||hdCanvas.height!==Math.round(h*dpr)){hdCanvas.width=w*dpr;hdCanvas.height=h*dpr;}
   const ctx=hdCanvas.getContext('2d');ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);ctx.fillStyle='#f1f4ef';ctx.fillRect(0,0,w,h);
   if(!hdMap){ctx.fillStyle='#647a6c';ctx.fillText('正在加载 HD Map…',24,35);return;}
-  const route=state.samples['/planning/route']||state.samples['/planning/mission_planning/route'];
+  const routeState=state.samples['/planning/mission_planning/state']?.raw?.state;
+  const route=routeState===4 && (state.samples['/planning/mission_planning/route']||state.samples['/planning/route']);
+  drawRoads(ctx,route,dpr);
+  paintTraffic(ctx,routeState,route,w,h);
+}
+
+// 道路几何与路线高亮共用一张缓存图层。
+function paintRoads(ctx,route){
   const routeIds=new Set(route?.lane_ids||[]);
   for(const lane of hdMap.lanes){
     if(!hdVisible(lane.polygon))continue;
@@ -125,17 +175,65 @@ function drawHD(){
     const dashed=way.subtype.includes('dash');
     hdPolyline(ctx,way.points,way.type==='curbstone'?'#7f9081':'#acb7aa',way.type==='curbstone'?1.4:.8,dashed?[4,5]:[]);
   }
-  const enabled=[...hdLayers].filter(([topic,layer])=>layer.enabled&&state.samples[topic]?.points?.length);
+}
+
+const pathLegend = document.createElement('details');
+pathLegend.id = 'path-legend';
+pathLegend.open = true;
+pathLegend.innerHTML = '<summary>规划线图例</summary><div></div>';
+hdViewport.append(pathLegend);
+let legendKey = '', soloTopic = '';
+
+// 将行为路径、候选路径、最终轨迹放在图例前部，不影响地图叠放顺序。
+function legendRank(topic){
+    if(cascadeRank(topic)===0) return -3;
+    if(topic.includes('/path_candidate/')) return -2;
+    if(topic==='/planning/trajectory') return -1;
+    return cascadeRank(topic);
+}
+
+// 图例只列出有地图坐标的有效路径；单独查看不改变原图层勾选。
+function refreshLegend(layers){
+    if(!layers.some(([topic]) => topic === soloTopic)) soloTopic = '';
+    const key = soloTopic + '|' + layers.map(([t,l]) => t + l.color).join('|');
+    if(key === legendKey) return;
+    legendKey = key;
+    pathLegend.hidden = !layers.length;
+    pathLegend.querySelector('summary').textContent = '规划线图例 · ' + layers.length;
+    const list = pathLegend.querySelector('div');
+    const scroll = list.scrollTop;
+    list.innerHTML = '<small>点击单看，再点恢复</small>' + layers.map(([topic,layer]) => {
+        const name = topic.endsWith('/path_candidate/lane_change_left') ? '左变道 · 候选路径' :
+            topic.endsWith('/path_reference/lane_change_left') ? '左变道 · 参考路径' : hdLayerName(topic);
+        const line = topic.includes('/path_reference/') ? 'dashed' : 'solid';
+        return `<button type="button" title="${esc(topic)}" aria-pressed="${topic===soloTopic}">
+            <i style="border-top:3px ${line} ${layer.color}"></i>${esc(name)}</button>`;
+    }).join('');
+    list.querySelectorAll('button').forEach((button,i) => button.onclick = () => {
+        soloTopic = soloTopic === layers[i][0] ? '' : layers[i][0];
+        drawHD();
+    });
+    list.scrollTop = scroll;
+}
+
+// 自车和障碍物读取同一批实时数据。
+function paintTraffic(ctx,routeState,route,w,h){
+  const live = hdLive();
+  const enabled=routeState===4 ? [...hdLayers].filter(([topic,layer])=>{
+    const sample=state.samples[topic];
+    return layer.enabled && sample?.points?.length && (!sample.frame_id || sample.frame_id==='map');
+  }) : [];
+  refreshLegend([...enabled].sort(([a],[b])=>legendRank(a)-legendRank(b)));
   enabled.sort(([a],[b])=>Number(a===selectedTopic)-Number(b===selectedTopic));
   for(const [topic,layer] of enabled){
     const sample=state.samples[topic];
-    if(sample.frame_id&&sample.frame_id!=='map')continue;
+    if(soloTopic && topic!==soloTopic)continue;
     ctx.globalAlpha=Date.now()/1000-sample.received_at>5?.25:.82;
     hdPolyline(ctx,sample.points,layer.color,topic===selectedTopic?4.5:2.4,topic.includes('/path_reference/')?[5,5]:[]);
     if($('hd-bounds').checked){for(const points of Object.values(sample.bounds||{}))hdPolyline(ctx,points,layer.color,1,[2,4]);}
   }
   ctx.globalAlpha=1;
-  for(const obj of avRead('/perception/object_recognition/objects')?.objects||[]){
+  for(const obj of live.objects || avRead('/perception/object_recognition/objects')?.objects||[]){
     const [x,y]=hdScreen(obj.x,obj.y);ctx.save();ctx.translate(x,y);ctx.rotate(-obj.yaw);ctx.fillStyle='#cf7947aa';ctx.strokeStyle='#a95830';
     const length=Math.max(5,Math.min(250,(obj.length||.6)*hdView.scale)),width=Math.max(5,Math.min(120,(obj.width||.6)*hdView.scale));
     ctx.fillRect(-length/2,-width/2,length,width);ctx.strokeRect(-length/2,-width/2,length,width);ctx.restore();
@@ -153,7 +251,7 @@ function drawHD(){
       }
     }
   }
-  const ego=state.samples['/localization/kinematic_state']?.ego;
+  const ego=live.ego || state.samples['/localization/kinematic_state']?.ego;
   if(ego){
     const [x,y]=hdScreen(ego.x,ego.y);ctx.save();ctx.translate(x,y);ctx.rotate(-ego.yaw);
     const length=Math.max(14,Math.min(180,4.8*hdView.scale)),width=Math.max(7,Math.min(80,1.8*hdView.scale));
@@ -164,13 +262,14 @@ function drawHD(){
   window.drawMapGesture?.(ctx);
   const scaleMeters=[1,2,5,10,20,50,100,200,500].find(m=>m*hdView.scale>=65)||500;
   const px=scaleMeters*hdView.scale;ctx.strokeStyle='#314f42';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(w-25-px,h-28);ctx.lineTo(w-25,h-28);ctx.stroke();ctx.fillStyle='#314f42';ctx.font='11px Inter,sans-serif';ctx.fillText(scaleMeters+' m',w-25-px,h-36);
-  $('hd-status').textContent=`${hdMap.lanes.length} 条 Lanelet · ${enabled.length} 个非空规划图层 · map 坐标系`;
+  const label=`${hdMap.lanes.length} 条 Lanelet · ${enabled.length} 个非空规划图层 · map 坐标系`;
+  if($('hd-status').textContent!==label) $('hd-status').textContent=label;
 }
 function refreshHD(){
   refreshPlugins();
   if(hdLastState===state)return;hdLastState=state;
   refreshHDLayers();
-  const ego=state.samples['/localization/kinematic_state']?.ego;
+  const ego=hdLive().ego || state.samples['/localization/kinematic_state']?.ego;
   if(ego&&($('hd-follow').checked||!hdReady)){hdView.x=ego.x;hdView.y=ego.y;if(!hdGotEgo)hdView.scale=5;hdReady=true;hdGotEgo=true;}
   drawHD();
 }
@@ -188,7 +287,7 @@ hdCanvas.addEventListener('pointermove',event=>{
 hdCanvas.addEventListener('pointerup',event=>{
   if(!hdDrag)return;hdDrag=null;if(hdMoved)return;
   const r=hdCanvas.getBoundingClientRect(),p=hdWorld(event.clientX-r.left,event.clientY-r.top);let nearest=null;
-  for(const [topic,layer] of hdLayers)if(layer.enabled)for(const [index,point] of (state.samples[topic]?.points||[]).entries()){
+  for(const [topic,layer] of hdLayers)if(layer.enabled&&(!soloTopic||topic===soloTopic))for(const [index,point] of (state.samples[topic]?.points||[]).entries()){
     const d=Math.hypot(p[0]-point[0],p[1]-point[1]);if(!nearest||d<nearest.d)nearest={d,topic,index,point};
   }
   if(nearest&&nearest.d*hdView.scale<20){
@@ -205,4 +304,17 @@ for(const [id,mode] of [['hd-all','all'],['hd-main','main'],['hd-none','none']])
 $('hd-expand').onclick=()=>{const expanded=$('hd-panel').classList.toggle('expanded');$('hd-expand').textContent=expanded?'收起地图':'展开地图';requestAnimationFrame(drawHD);};
 window.addEventListener('resize',drawHD);
 fetch('/api/map').then(r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json();}).then(map=>{hdMap=map;if(!hdReady)hdFit(map.bounds);drawHD();}).catch(e=>{$('hd-status').textContent='地图读取失败 · '+e.message;});
-setInterval(refreshHD,500);
+// 实时位置不触发详情、节点图和插件列表重建。
+const motion = new EventSource('/api/motion');
+motion.onmessage = event => {
+    if(document.hidden || $('pause').checked) return;
+    liveFrame = JSON.parse(event.data);
+    liveAt = performance.now();
+    if(liveFrame.ego && $('hd-follow').checked){
+        hdView.x = liveFrame.ego.x;
+        hdView.y = liveFrame.ego.y;
+    }
+    drawHD();
+};
+document.addEventListener('visibilitychange', drawHD);
+window.addEventListener('planning-update', refreshHD);

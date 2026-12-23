@@ -4,10 +4,53 @@
     const speed = $('dummy-speed');
     const clear = $('map-clear');
     const feedback = $('map-feedback');
+    const run = $('map-run'), stop = $('map-stop'), driving = $('drive-state');
+    let changing = false;
+
+    // 模式以实时状态为准，暂停图层刷新时仍可停车。
+    window.updateDrive = snapshot => {
+        const live = snapshot && !snapshot.connection_error && Date.now()/1000 - snapshot.updated_at < 6;
+        const m = live && snapshot.samples['/api/operation_mode/state']?.raw;
+        const route = snapshot?.samples?.['/planning/mission_planning/state']?.raw?.state;
+        const trajectory = snapshot?.samples?.['/planning/trajectory'];
+        const fresh = trajectory?.points?.length && Date.now()/1000 - trajectory.received_at < 3;
+        const ready = route === 4 && fresh && m?.mode === 1 && !m.is_in_transition && m.is_autonomous_mode_available;
+        run.disabled = changing || pending || !ready;
+        driving.textContent = !m ? '等待仿真连接' : m.is_in_transition ? '模式切换中' :
+            m.mode === 2 && route !== 4 ? '请先停车，再设置终点' :
+            route === 6 ? '已到达 · 请重新设置终点' : route === 2 ? '请设置终点' :
+            route === 4 && !fresh ? '等待新轨迹' : m.mode === 2 ? '自动驾驶中' : ready ? '可运行' :
+            m.mode === 1 ? '停车模式 · 等待路线就绪' : '请先切换到停车模式';
+    };
+
+    // 只请求一次模式切换；保留用户选定的路线与障碍物。
+    async function drive(action) {
+        const start = action === 'run';
+        if (start) select('pan');
+        changing = true;
+        run.disabled = true;
+        stop.disabled = !start;
+        status(start ? '正在启动自动驾驶…' : '正在请求停车…');
+        try {
+            const response = await fetch('/api/map-tool', {
+                method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action})
+            });
+            const data = await response.json();
+            if (!response.ok || data.error) throw Error(data.error || '切换失败');
+            status(data.message);
+        } catch (e) {
+            status(e.message, true);
+        } finally {
+            changing = false;
+            stop.disabled = false;
+        }
+    }
+    run.onclick = () => drive('run');
+    stop.onclick = () => drive('stop');
     const help = {
-        pan: '按住左键平移，滚轮缩放，点击轨迹点查看详情。',
+        pan: '按住左键平移，滚轮缩放，右键点击障碍物编辑属性。',
         initial: '拖出自车初始朝向。请先让仿真车停稳，重新定位后检查路线。',
-        goal: '从终点位置沿车头方向拖动，松开发送固定终点。',
+        goal: '停车后从终点沿车道方向拖动。勾选居中时，西侧测试直路会自动对齐车道。',
         rough: '拖动指定大致终点和朝向，允许规划器调整最终停车位置。',
         checkpoint: '拖动标记途经位置及行驶方向，交由 RViz 路由适配器处理。',
         pedestrian: '拖出行人行走方向。',
@@ -107,7 +150,7 @@
             }
             const data = await response.json();
             if (!response.ok || data.error) throw Error(data.error || '发送失败');
-            status(label + ' 已发送 · ' + data.topic + ' · 请在地图或 RViz 核对实际结果。');
+            status(data.message || (label + ' 已发送 · ' + data.topic + ' · 请在地图或 RViz 核对实际结果。'));
         } catch (error) {
             status(error.message, true);
         } finally {
@@ -165,15 +208,101 @@
         drawHD();
         if (length < 6) return status('请按住左键并拖出方向，单击不会发送。',true);
         const payload = {action:mode,x,y,yaw,z:elevation(x,y),speed:Number(speed.value)};
+        // 西侧仿真直路有三条宽 4 米的北向车道，终点要给车头留出余量。
+        if ($('snap-goal').checked && ['goal','rough'].includes(mode) &&
+            x >= 3544 && x <= 3556 && y >= 73480 && y <= 73720) {
+            payload.x = x < 3548 ? 3546 : x < 3552 ? 3550 : 3554;
+            payload.y = Math.max(73483, Math.min(y, 73715));
+            payload.yaw = Math.PI / 2;
+        }
         select('pan');
         send(payload);
     }, true);
     hdCanvas.addEventListener('wheel', e => {
         if (gesture) { e.preventDefault(); e.stopImmediatePropagation(); }
     }, {capture:true,passive:false});
+    const dialog = $('object-editor'), form = $('object-form'), fields = form.elements;
+    const kinds = {1:'car', 3:'bus', 7:'pedestrian'};
+    let selected = null;
+
+    // 按车身方向和当前缩放命中目标，重叠时优先选择中心更近的目标。
+    function hitObject(e) {
+        const [x,y] = point(e);
+        const objects = hdLive().truth || avRead('/ground_truth_objects')?.objects || [];
+        const distance = o => Math.hypot(o.x-x, o.y-y);
+        return objects.filter(o => {
+            const dx = (x-o.x)*hdView.scale, dy = (y-o.y)*hdView.scale;
+            const c = Math.cos(o.yaw), s = Math.sin(o.yaw);
+            return Math.abs(dx*c+dy*s) <= Math.max(8, Math.min(125,o.length*hdView.scale/2)+4) &&
+                Math.abs(dy*c-dx*s) <= Math.max(8, Math.min(60,o.width*hdView.scale/2)+4);
+        }).sort((a,b) => distance(a)-distance(b))[0];
+    }
+
+    // 保留打开时的坐标，用于识别用户是否主动移动了目标。
+    function editObject(obj) {
+        if ($('pause').checked) return status('请先取消暂停画面。',true);
+        if (!kinds[obj.label]) return status('仅支持编辑小车、公交车和行人。',true);
+        selected = obj;
+        fields.kind.value = kinds[obj.label];
+        for (const key of ['x','y','speed','length','width','height']) {
+            fields.namedItem(key).value = Number(obj[key].toFixed(4));
+        }
+        fields.angle.value = Number((obj.yaw*180/Math.PI).toFixed(3));
+        $('object-id').textContent = '仿真 ID · ' + obj.uuid.slice(0,8);
+        $('object-result').textContent = '';
+        dialog.showModal();
+    }
+
+    // 切换类型时填入常用尺寸，仍可手工修改。
+    fields.kind.onchange = () => {
+        const dims = {car:[4,1.8,1.6],bus:[10,2.5,3.2],pedestrian:[0.6,0.6,1.7]};
+        ['length','width','height'].forEach((key,i) => fields.namedItem(key).value = dims[fields.kind.value][i]);
+    };
+    $('object-cancel').onclick = () => dialog.close();
+    dialog.oncancel = e => { if ($('object-save').disabled) e.preventDefault(); };
+
+    // 只修改选中的仿真 UUID，不通过重新添加目标模拟编辑。
+    form.onsubmit = async e => {
+        e.preventDefault();
+        const payload = {action:'edit',uuid:selected.uuid,kind:fields.kind.value};
+        for (const key of ['x','y','speed','length','width','height']) {
+            payload[key] = fields.namedItem(key).valueAsNumber;
+        }
+        payload.move = ['x','y'].some(k => payload[k] !== Number(selected[k].toFixed(4)));
+        payload.yaw = fields.angle.valueAsNumber * Math.PI / 180;
+        await updateObject(payload);
+    };
+
+    // 删除只使用打开面板时选中的仿真编号，不提交未保存的属性。
+    $('object-delete').onclick = () => {
+        if (confirm('删除这个' + avTypes[selected.label] + '（' + selected.uuid.slice(0,8) + '）？')) {
+            updateObject({action:'delete',uuid:selected.uuid,confirm:true});
+        }
+    };
+
+    // 等待服务器确认期间禁止重复提交。
+    async function updateObject(payload) {
+        const controls = form.querySelectorAll('button');
+        controls.forEach(b => b.disabled = true);
+        $('object-result').textContent = payload.action === 'delete' ? '正在删除…' : '正在保存…';
+        try {
+            const res = await fetch('/api/map-tool', {method:'POST',headers:{'Content-Type':'application/json'},
+                body:JSON.stringify(payload)});
+            const data = await res.json();
+            if (!res.ok || data.error) throw Error(data.error || '操作失败');
+            dialog.close();
+            status(data.message);
+        } catch (err) {
+            $('object-result').textContent = err.message;
+        } finally {
+            controls.forEach(b => b.disabled = false);
+        }
+    }
     hdCanvas.addEventListener('contextmenu', e => {
         e.preventDefault();
+        const obj = mode === 'pan' && !pending && hitObject(e);
         select('pan');
+        if (obj) editObject(obj);
     });
     hdCanvas.addEventListener('lostpointercapture', e => {
         if (gesture?.id === e.pointerId) select('pan');

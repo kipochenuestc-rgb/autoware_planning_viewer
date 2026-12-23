@@ -80,17 +80,18 @@ def summarize(msg):
         result['objects'] = []
         for obj in msg.objects:
             k = obj.kinematics
-            pose = getattr(k, 'initial_pose_with_covariance', None)
+            pose = getattr(k, 'initial_pose_with_covariance', None) or getattr(k, 'pose_with_covariance', None)
             if pose:
                 p = pose.pose.position
                 label = max(obj.classification, key=lambda x: x.probability).label if obj.classification else 0
                 q = pose.pose.orientation
-                velocity = k.initial_twist_with_covariance.twist.linear
+                velocity = (getattr(k, 'initial_twist_with_covariance', None) or k.twist_with_covariance).twist.linear
                 result['objects'].append({'uuid': bytes(obj.object_id.uuid).hex(),
                                           'speed': compact(math.hypot(velocity.x, velocity.y)),
                                           'x': p.x, 'y': p.y, 'z': p.z, 'label': label,
                                           'yaw': math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)),
-                                          'length': obj.shape.dimensions.x, 'width': obj.shape.dimensions.y})
+                                          'length': obj.shape.dimensions.x, 'width': obj.shape.dimensions.y,
+                                          'height': obj.shape.dimensions.z})
     if hasattr(msg, 'pose') and hasattr(msg.pose, 'pose'):
         p = msg.pose.pose.position
         q = msg.pose.pose.orientation
@@ -139,7 +140,9 @@ def main():
     def receive(topic, msg):
         now = time.time()
         times[topic].append(now)
-        if now - samples.get(topic, {}).get('received_at', 0) < 0.45:
+        # 驾驶模式仅在变化时发布，不能丢掉紧随过渡态的最终状态。
+        if topic not in ('/api/operation_mode/state', '/planning/mission_planning/state',
+                         '/planning/mission_planning/route', '/planning/route') and now - samples.get(topic, {}).get('received_at', 0) < 0.45:
             return
         try:
             samples[topic] = dict(summarize(msg), received_at=now)
@@ -176,7 +179,8 @@ def main():
                     info = topics.setdefault(topic, {'type': types[0], 'publishers': [], 'subscribers': []})
                     info[direction].append(full_name)
         for topic, types in node.get_topic_names_and_types():
-            if topic in topics or topic in ('/localization/kinematic_state', '/api/operation_mode/state',
+            if topic in topics or topic in ('/simulation/dummy_perception_publisher/output/debug/ground_truth_objects',
+                                            '/localization/kinematic_state', '/api/operation_mode/state',
                                             '/control/command/control_cmd', '/perception/object_recognition/objects'):
                 topics.setdefault(topic, {'type': types[0], 'publishers': [], 'subscribers': []})
         for topic, info in topics.items():
@@ -199,9 +203,10 @@ def main():
                     })
             msg_type = info['type'].split('/')[-1]
             avoidance = topic.endswith(avoidance_topics) and msg_type in ('MarkerArray', 'AvoidanceDebugMsgArray')
-            if topic in subscriptions or (msg_type not in supported and not avoidance) or topic in ('/rosout', '/parameter_events'):
+            truth = topic == '/simulation/dummy_perception_publisher/output/debug/ground_truth_objects'
+            if topic in subscriptions or (msg_type not in supported and not avoidance and not truth) or topic in ('/rosout', '/parameter_events'):
                 continue
-            if not avoidance and '/debug/' in topic and msg_type not in ('Path', 'PathWithLaneId', 'Trajectory') and not topic.endswith('/debug/internal_state'):
+            if not truth and not avoidance and '/debug/' in topic and msg_type not in ('Path', 'PathWithLaneId', 'Trajectory') and not topic.endswith('/debug/internal_state'):
                 continue
             try:
                 endpoints = node.get_publishers_info_by_topic(topic)
