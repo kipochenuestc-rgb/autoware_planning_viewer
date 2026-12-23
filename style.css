@@ -35,10 +35,29 @@
 .plugin-heading,.plugin-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .plugin-heading strong,.plugin-title strong{font-size:14px}
 .plugin-heading span,.plugin-title span{font-size:12px;color:#536961}
-#plugin-board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0}
+#plugin-board,#decision-buttons{display:contents}
+.hd-panel.expanded.watching .hd-layers{display:none}
+.hd-panel.expanded.watching .hd-viewport{min-height:300px}
+.decision-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 16px;font-size:12px;color:#31554d}
+.decision-tools span{color:#627970}
+.decision-tools button,.floating-plugin .plugin-title button{font:inherit;border:1px solid #c9dfd5;border-radius:6px;padding:5px 9px;color:#235347;background:white;cursor:pointer}
+.decision-tools button[data-tone]:before{content:'';display:inline-block;border-radius:50%;background:#aab9b3;width:7px;height:7px;margin-right:6px}
+.decision-tools button[data-tone=running]:before{background:#079469}
+.decision-tools button[data-tone=decision]:before{background:#e09116}
+.decision-tools button[aria-pressed=true],.decision-tools button:hover{background:#e2f5ed;border-color:#128169}
+#plugin-board .floating-plugin{position:fixed;z-index:30;width:min(340px,calc(100vw - 16px));box-shadow:0 6px 24px #16382e24;--accent:#138875;font-size:12px;max-height:calc(100dvh - 16px);overflow:auto;overscroll-behavior:contain}
+.floating-plugin .plugin-title{cursor:move;user-select:none;touch-action:none;padding:7px 10px;gap:6px;flex-wrap:nowrap}
+.floating-plugin .plugin-title strong{margin-right:auto}
+.floating-plugin .plugin-title .dismiss{border:none;font-size:20px;line-height:1;padding:2px 4px}
+.floating-plugin .plugin-title button:hover{background:#edf6f3}
+.floating-plugin .plugin-summary{margin:0;line-height:18px;padding:7px 11px;max-height:50px;overflow:auto}
+.floating-plugin .plugin-summary[data-tone=running]{background:#ddf6e9;color:#046745}
+.floating-plugin .plugin-summary[data-tone=decision]{background:#fff3db;color:#89530a}
+.floating-plugin .plugin-body{max-height:min(49vh,465px);overflow:auto}
+.planner-info{display:flex;justify-content:space-between;align-items:center;padding:6px 0 6px 10px}
 .plugin-card{border:1px solid var(--line);border-top:3px solid var(--accent);border-radius:8px;min-width:0;overflow:hidden;background:white}
 .plugin-title{justify-content:space-between;padding:12px 12px 5px}
-.plugin-card code,#plugin-evidence code{display:block;font:11px/1.45 Consolas,monospace;color:#546c65;overflow-wrap:anywhere}
+.plugin-card code{display:block;font:11px/1.45 Consolas,monospace;color:#546c65;overflow-wrap:anywhere}
 .plugin-card>code{padding:0 12px}
 .plugin-summary{padding:6px 12px;background:#f2f6f4;color:#42605a;font-size:12px;margin-top:9px}
 .plugin-row{display:flex;align-items:center;justify-content:space-between;text-align:left;gap:4px;width:100%;padding:7px 11px;border:none;border-radius:0;border-top:1px solid #edf1ed;background:white;font-size:12px;color:#243f35;cursor:pointer}
@@ -46,8 +65,8 @@
 .plugin-row.running{background:#dcf6e8;box-shadow:inset 4px 0 #078355}.plugin-row.running b{font-weight:700;color:#00603d}
 .plugin-row.decision{background:#fff4de;box-shadow:inset 4px 0 #d98b18}.plugin-row.decision b{color:#864500}
 .plugin-row:hover,.plugin-row[aria-pressed=true]{outline:2px solid #4683ac;outline-offset:-2px}
-#plugin-evidence{padding:12px;margin-bottom:14px;background:#f4f7fa;font-size:12px;border-left:3px solid #4683ac;overflow-wrap:anywhere}
-#plugin-evidence code{margin-top:8px}#plugin-evidence pre{margin:3px 0;white-space:pre-wrap;max-height:150px;overflow:auto;font-size:12px}
+.plugin-evidence{padding:12px;background:#f4f7fa;font-size:12px;border-left:3px solid #4683ac;overflow-wrap:anywhere}
+.plugin-evidence code{margin-top:8px}.plugin-evidence pre{margin:3px 0;white-space:pre-wrap;max-height:150px;overflow:auto;font-size:12px}
 #hd-layer-list{align-items:flex-start;gap:10px}.hd-container-group:not(:last-child):after{content:none}
 @media(max-width:800px){#plugin-board{grid-template-columns:1fr}}
 #av-panel{border:1px solid #cbddd6;border-radius:9px;margin-bottom:18px;overflow:hidden;color:#213e36;font-size:12px;background:#fff}

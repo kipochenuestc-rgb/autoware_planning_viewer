@@ -43,6 +43,8 @@
     <span id="drive-state" role="status">读取驾驶模式…</span>
     <button id="map-clear" title="Delete All Objects">清空模拟目标</button>
 </div>
+<div class="decision-tools"><strong>实时决策</strong><div id="decision-buttons"></div>
+<button id="decision-all">全部浮窗</button><span>拖动标题栏移动 · 绿色执行中，橙色候选或有决策</span></div>
 <div id="map-feedback" role="status">平移模式下，右键点击障碍物可编辑属性。放置目标时拖出朝向，右键或 Esc 取消。</div>
 <div class="hd-content"><div class="hd-viewport" id="hd-viewport"><canvas id="hd-canvas"></canvas><div class="hd-coordinates" id="hd-coordinates">map 坐标系 · 单位 m</div><div class="hd-legend"><span>灰色 · 车道 / 路缘</span><span class="ego-line">本车</span><span class="object-line">感知目标 / 决策</span></div></div><aside class="hd-layers"><section id="av-panel">
 <div class="av-top"><strong>静态绕障诊断</strong><span id="av-status">等待模块状态</span><span id="av-total"></span><span id="av-signals"></span></div>
@@ -50,7 +52,7 @@
 <div id="av-table" hidden><table><thead><tr><th>目标 / 速度</th><th>纵向距离 / 车道横偏</th><th>靠边比例 / 静止时长</th><th>BPP 筛选结果 / 原因</th></tr></thead><tbody id="av-rows"></tbody></table>
 <p>≈ 为沿车头方向的距离估算，后方为负。横偏和靠边比例取自 BPP，缺失值显示为 —。入选目标后仍需生成并检查路径。</p></div>
 <details><summary>本页最近的判定变化（<span id="av-count">0</span>/20）</summary><button id="av-clear">清空记录</button><div id="av-log"></div></details>
-</section><div class="plugin-heading"><strong>规划插件</strong><span>绿色为运行中，橙色为决策或候选。点击插件查看依据，点击「参数」单独调参。</span></div><div id="plugin-board"></div><div id="plugin-evidence" hidden></div><div class="hd-layer-top"><strong>地图图层</strong><div><button id="hd-main">主输出</button><button id="hd-all">全部</button><button id="hd-none">清空</button></div></div><div id="hd-layer-list"></div><details id="hd-extra-layers"><summary>候选、参考与其他输出</summary><div id="hd-extra-list"></div></details></aside></div>
+</section><div class="hd-layer-top"><strong>地图图层</strong><div><button id="hd-main">主输出</button><button id="hd-all">全部</button><button id="hd-none">清空</button></div></div><div id="hd-layer-list"></div><details id="hd-extra-layers"><summary>候选、参考与其他输出</summary><div id="hd-extra-list"></div></details></aside></div>
 <div class="graph-detail" id="hd-detail">滚轮缩放 · 拖动平移 · 点击路径查看距离最近的规划点</div>
 </section>
 <section class="graph-panel" id="graph-panel">
@@ -86,6 +88,7 @@
 </section>
 <footer>实时读取当前仿真 · 约每秒刷新一次 · 话题接口来自 ROS 图发现 <span id="last-update"></span></footer>
 </main>
+<div id="plugin-board"></div>
 <dialog id="object-editor" aria-labelledby="object-title">
     <form id="object-form">
         <strong id="object-title">障碍物属性</strong>

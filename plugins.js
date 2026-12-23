@@ -15,7 +15,83 @@ const pluginPanels = [
   ['BVP','行为速度','behavior_velocity_planner'],
   ['MVP','运动速度','motion_velocity_planner']
 ];
-let pluginSelection='', pluginMarkup='';
+const pluginSelection = {};
+let topWindow = 30;
+
+// 限制浮窗在可视区域内，避免缩放窗口后找不到标题栏。
+function placePanel(panel, x, y) {
+    panel.style.left = Math.max(6, Math.min(x, innerWidth-panel.offsetWidth-8))+'px';
+    panel.style.top = Math.max(6, Math.min(y, innerHeight-panel.offsetHeight-8))+'px';
+}
+
+// 仅标题栏接受拖动；浮窗外仍能缩放、平移和设置地图。
+function dragPanel(panel, bar) {
+    let grab;
+    panel.onpointerdown = () => panel.style.zIndex = ++topWindow;
+    bar.onpointerdown = e => {
+        if (e.button || e.target.closest('button')) return;
+        grab = [e.clientX-panel.offsetLeft, e.clientY-panel.offsetTop];
+        bar.setPointerCapture(e.pointerId);
+    };
+    bar.onpointermove = e => {
+        if (grab) placePanel(panel, e.clientX-grab[0], e.clientY-grab[1]);
+    };
+    bar.onlostpointercapture = () => grab = null;
+}
+
+// 保持窗口本身不变，只更新其中的实时决策，避免刷新打断拖动。
+function createPanel([kind,title], index) {
+    const toggle = document.createElement('button');
+    toggle.textContent = kind + ' · ' + title;
+    toggle.id = 'toggle-'+kind;
+    toggle.setAttribute('aria-pressed','false');
+    $('decision-buttons').append(toggle);
+    const panel = document.createElement('section');
+    panel.className = 'plugin-card floating-plugin';
+    panel.id = 'panel-'+kind;
+    panel.hidden = true;
+    panel.setAttribute('aria-label', kind+' '+title);
+    panel.innerHTML = `<div class="plugin-title"><strong>${kind} · ${title}</strong>
+        <button class="fold">全部插件</button><button aria-label="关闭 ${kind}" class="dismiss">×</button></div>
+        <div class="plugin-summary"></div><div class="plugin-body" hidden>
+        <div class="plugin-list"></div><div class="plugin-evidence" hidden></div></div>`;
+    $('plugin-board').append(panel);
+    const body = panel.querySelector('.plugin-body'), fold = panel.querySelector('.fold');
+    fold.onclick = () => {
+        if (body.hidden) panel.dataset.foldTop = panel.offsetTop;
+        body.hidden = !body.hidden;
+        fold.textContent = body.hidden ? '全部插件' : '收起';
+        fold.setAttribute('aria-expanded',String(!body.hidden));
+        placePanel(panel,panel.offsetLeft,body.hidden ? Number(panel.dataset.foldTop) : panel.offsetTop);
+    };
+    toggle.onclick = () => {
+        panel.hidden = !panel.hidden;
+        toggle.setAttribute('aria-pressed',String(!panel.hidden));
+        const open = document.querySelectorAll('.floating-plugin:not([hidden])').length;
+        $('decision-all').textContent = open===pluginPanels.length ? '隐藏全部' : '全部浮窗';
+        $('hd-panel').classList.toggle('watching',open>0);
+        drawHD();
+        if (panel.hidden) return;
+        panel.style.zIndex = ++topWindow;
+        const map = $('hd-viewport').getBoundingClientRect();
+        const y = Math.max(8,Math.min(map.top+46,innerHeight-300));
+        placePanel(panel,parseFloat(panel.style.left)||map.left+12,
+            parseFloat(panel.style.top)||y+index*94);
+    };
+    panel.querySelector('.dismiss').onclick = toggle.onclick;
+    dragPanel(panel,panel.querySelector('.plugin-title'));
+}
+
+pluginPanels.forEach(createPanel);
+// 一键并排观察三个决策摘要，再次点击全部隐藏。
+$('decision-all').onclick = () => {
+    const buttons = [...$('decision-buttons').children];
+    const hide = buttons.every(b => b.getAttribute('aria-pressed')==='true');
+    for (const b of buttons) if ((b.getAttribute('aria-pressed')==='true') === hide) b.click();
+};
+window.addEventListener('resize', () => {
+    for (const p of $('plugin-board').children) if (!p.hidden) placePanel(p,p.offsetLeft,p.offsetTop);
+});
 function pluginFresh(sample){
   return !state.connection_error && Date.now()/1000-sample?.received_at < 3;
 }
@@ -76,9 +152,9 @@ function speedPlugins(node,kind){
   });
 }
 function refreshPlugins(){
-  const board=$('plugin-board'), evidence=$('plugin-evidence');
-  let detail='';
-  const html=pluginPanels.map(([kind,title,nodeName])=>{
+  pluginPanels.forEach(([kind,title,nodeName])=>{
+    const panel=$('panel-'+kind), evidence=panel.querySelector('.plugin-evidence');
+    let detail='';
     const node=state.nodes.find(n=>n.name===nodeName);
     const container=Object.keys(state.components||{}).find(c=>state.components[c].includes(node?.id));
     const rows=!node?[]:kind==='BPP'?pathPlugins(node):speedPlugins(node,kind);
@@ -86,7 +162,7 @@ function refreshPlugins(){
     const decisions=rows.filter(r=>r.tone==='decision').length;
     const summary=[count?count+' 执行中':'',decisions?decisions+(kind==='BPP'?' 候选':' 有决策或等待'):''].filter(Boolean).join(' · ');
     const list=rows.map(row=>{
-      const id=kind+'/'+row.name, selected=id===pluginSelection;
+      const id=kind+'/'+row.name, selected=id===pluginSelection[kind];
       if(selected){
         const topics=row.topic?[row.topic]:row.topics;
         detail='<strong>'+esc(id)+' · '+esc(row.label)+'</strong>';
@@ -100,13 +176,29 @@ function refreshPlugins(){
       }
       return '<div class="plugin-pair"><button class="plugin-row '+row.tone+'" data-plugin="'+esc(id)+'" aria-pressed="'+selected+'"><span>'+esc(pluginLabels[row.name]||row.name)+'<code>'+esc(row.name)+'</code></span><b>'+esc(row.label)+'</b></button><button class="param-open" data-module="'+esc(row.name)+'" data-planner="'+esc(nodeName)+'" aria-label="'+esc(pluginLabels[row.name]||row.name)+'参数">参数</button></div>';
     }).join('');
-    return '<section class="plugin-card" style="--accent:'+(container?containerColor(container):'#708478')+'"><div class="plugin-title"><strong>'+kind+' · '+title+'</strong><button class="param-open" data-planner="'+esc(nodeName)+'">'+kind+' 参数</button><span>'+rows.length+' 项</span></div><code>'+esc(container?.split('/').pop()||'容器待确认')+'</code><code>'+nodeName+'</code><div class="plugin-summary">'+esc(summary||(!rows.length?'等待插件信息':kind==='BPP'?'未确认运行模块':'未观测到执行或决策'))+'</div>'+list+'</section>';
-  }).join('');
-  if(pluginMarkup!==html){board.innerHTML=html;pluginMarkup=html;}
-  evidence.hidden=!detail;
-  if(evidence.innerHTML!==detail)evidence.innerHTML=detail;
+    const active=rows.filter(r=>['running','decision'].includes(r.tone));
+    const overview=panel.querySelector('.plugin-summary');
+    const text=active.map(r=>(pluginLabels[r.name]||r.name)+' · '+r.label).join('；') ||
+      (!rows.length?'等待插件信息':'未观测到执行或决策');
+    if(overview.textContent!==text) overview.textContent=text;
+    overview.dataset.tone=count?'running':decisions?'decision':'';
+    const toggle=$('toggle-'+kind);
+    toggle.title=summary||text;
+    toggle.dataset.tone=overview.dataset.tone;
+    const html='<div class="planner-info"><code>'+esc(nodeName)+'</code><button class="param-open" data-planner="'+esc(nodeName)+'">'+kind+' 参数</button></div>'+list;
+    const target=panel.querySelector('.plugin-list');
+    if(target.markup!==html){target.innerHTML=html;target.markup=html;}
+    evidence.hidden=!detail;
+    if(evidence.innerHTML!==detail)evidence.innerHTML=detail;
+  });
 }
 $('plugin-board').onclick=e=>{
   const key=e.target.closest('[data-plugin]')?.dataset.plugin;
-  if(key){pluginSelection=key===pluginSelection?'':key;refreshPlugins();}
+  if(key){
+    const kind=key.split('/')[0];
+    pluginSelection[kind]=key===pluginSelection[kind]?'':key;
+    refreshPlugins();
+    const body=$('panel-'+kind).querySelector('.plugin-body');
+    if(pluginSelection[kind]) body.scrollTop=body.scrollHeight;
+  }
 };
