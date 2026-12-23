@@ -4,6 +4,20 @@ const hdLayers = new Map();
 let hdMap = null, hdView = {x: 0, y: 0, scale: 5}, hdReady = false;
 let hdDrag = null, hdMoved = false, hdLastState = null, hdLayerSignature = '', hdGotEgo = false;
 const hdColors = ['#087f69','#c75178','#5b6cd6','#da8c22','#1b99b4','#c04c32','#8263b0','#538e36','#96583b','#b54aaf','#407faf','#879521'];
+const cascadeSuffixes = ['/behavior_planning/path_with_lane_id', '/behavior_planning/path',
+  '/motion_planning/path_smoother/path', '/motion_planning/path_optimizer/trajectory',
+  '/lane_driving/trajectory', '/scenario_selector/trajectory', '/velocity_smoother/trajectory', '/planning/trajectory'];
+function cascadeRank(topic) {
+  const rank = cascadeSuffixes.findIndex(suffix => topic.endsWith(suffix));
+  return rank < 0 ? 100 : rank;
+}
+function hdActivity(topic) {
+  const sample = state.samples[topic];
+  const fresh = sample && Date.now()/1000 - sample.received_at < 3;
+  if (!fresh) return {label:sample?'输出已过期':'等待输出',active:false};
+  if (!sample.points?.length) return {label:'无有效路径',active:false};
+  return {label:'已收到路径',active:false};
+}
 function hdLayerName(topic) {
   if(topic.includes('/debug/'))return '调试 · '+short(topic);
   if(topic.includes('/path_candidate/'))return '候选 · '+topic.split('/').pop();
@@ -38,19 +52,41 @@ function hdFitPlan(){
   if(points.length)hdFit([Math.min(...points.map(p=>p[0])),Math.min(...points.map(p=>p[1])),Math.max(...points.map(p=>p[0])),Math.max(...points.map(p=>p[1]))]);
 }
 function refreshHDLayers(){
-  const topics=Object.keys(state.topics).filter(t=>t.startsWith('/planning/')&&isGeometry(t)&&state.topics[t].publishers.length).sort((a,b)=>Number(!hdIsMain(a))-Number(!hdIsMain(b))||a.localeCompare(b));
+  const topics=Object.keys(state.topics).filter(t=>t.startsWith('/planning/')&&isGeometry(t)&&state.topics[t].publishers.length).sort((a,b)=>cascadeRank(a)-cascadeRank(b)||a.localeCompare(b));
   for(const topic of topics){if(!hdLayers.has(topic)){const index=hdLayers.size;hdLayers.set(topic,{enabled:true,color:hdColors[index%hdColors.length]});}}
   for(const topic of hdLayers.keys())if(!topics.includes(topic))hdLayers.delete(topic);
-  const signature=topics.map(t=>`${t}:${state.samples[t]?.points?.length??'-'}:${Date.now()/1000-(state.samples[t]?.received_at||0)>5}`).join('|');
+  const signature=topics.map(t=>`${t}:${state.samples[t]?.points?.length??'-'}:${hdActivity(t).label}`).join('|')+selectedTopic+JSON.stringify(state.components);
   if(signature===hdLayerSignature)return;
   hdLayerSignature=signature;
-  const y=$('hd-layer-list').scrollTop;
-  $('hd-layer-list').innerHTML=topics.map((topic,index)=>{
+  const x=$('hd-layer-list').scrollLeft;
+  const extraOpen=$('hd-extra-layers')?.open;
+  function layerMarkup(topic,index){
     const layer=hdLayers.get(topic),sample=state.samples[topic],count=sample?.summary?.point_count;
     const stale=sample&&Date.now()/1000-sample.received_at>5;
-    return `<div class="hd-layer ${selectedTopic===topic?'current':''}"><input type="checkbox" data-hd-toggle="${index}" ${layer.enabled?'checked':''} aria-label="显示 ${esc(hdLayerName(topic))}"><span class="hd-color" style="background:${layer.color}"></span><button data-hd-topic="${index}" title="${esc(topic)}"><strong>${esc(hdLayerName(topic))}</strong><small>${count===undefined?'等待消息':count+' 点'}${stale?' · 历史消息':''}</small></button></div>`;
+    const rank=cascadeRank(topic),activity=hdActivity(topic);
+    const source=state.topics[topic].publishers[0];
+    const nodeName=source?.split('/').pop()||'';
+    return `<div class="hd-layer ${rank<100?'cascade-stage':''} ${selectedTopic===topic?'current':''}"><input type="checkbox" data-hd-toggle="${index}" ${layer.enabled?'checked':''} aria-label="显示 ${esc(hdLayerName(topic))}"><span class="hd-color" style="background:${layer.color}"></span><button data-hd-topic="${index}" title="${esc(topic)}"><strong>${esc(hdLayerName(topic))}</strong><span class="hd-node-name">${esc(nodeName)}</span><small>${count===undefined?'等待消息':count+' 点'}${stale?' · 历史消息':''}</small><span class="hd-activity ${activity.active?'active':''}">${esc(activity.label)}</span></button></div>`;
+  }
+  const groups=[];
+  const extras=[];
+  topics.forEach((topic,index)=>{
+    if(cascadeRank(topic)===100){extras.push(layerMarkup(topic,index));return;}
+    const source=state.topics[topic].publishers[0];
+    const container=Object.keys(state.components||{}).find(id=>state.components[id].includes(source));
+    const key=container||source;
+    let group=groups.find(g=>g.key===key);
+    if(!group){group={key,container,source,items:[]};groups.push(group);}
+    group.items.push(layerMarkup(topic,index));
+  });
+  $('hd-layer-list').innerHTML=groups.map(group=>{
+    const title=group.container?.split('/').pop()||'独立节点';
+    const color=containerColor(group.container||group.source)||'#087f69';
+    return `<section class="hd-container-group" style="--container-color:${color}"><header>${esc(title)}</header><div>${group.items.join('')}</div></section>`;
   }).join('');
-  $('hd-layer-list').scrollTop=y;
+  $('hd-layer-list').scrollLeft=x;
+  $('hd-extra-list').innerHTML=extras.join('');
+  $('hd-extra-layers').open=Boolean(extraOpen);
   document.querySelectorAll('[data-hd-toggle]').forEach(el=>el.onchange=()=>{hdLayers.get(topics[Number(el.dataset.hdToggle)]).enabled=el.checked;drawHD();});
   document.querySelectorAll('[data-hd-topic]').forEach(el=>el.onclick=()=>{
     const topic=topics[Number(el.dataset.hdTopic)],source=state.topics[topic].publishers[0];
@@ -99,10 +135,14 @@ function drawHD(){
     if($('hd-bounds').checked){for(const points of Object.values(sample.bounds||{}))hdPolyline(ctx,points,layer.color,1,[2,4]);}
   }
   ctx.globalAlpha=1;
-  for(const obj of state.samples['/perception/object_recognition/objects']?.objects||[]){
+  for(const obj of avRead('/perception/object_recognition/objects')?.objects||[]){
     const [x,y]=hdScreen(obj.x,obj.y);ctx.save();ctx.translate(x,y);ctx.rotate(-obj.yaw);ctx.fillStyle='#cf7947aa';ctx.strokeStyle='#a95830';
     const length=Math.max(5,Math.min(250,(obj.length||.6)*hdView.scale)),width=Math.max(5,Math.min(120,(obj.width||.6)*hdView.scale));
     ctx.fillRect(-length/2,-width/2,length,width);ctx.strokeRect(-length/2,-width/2,length,width);ctx.restore();
+    if(obj.uuid){
+      ctx.save();ctx.font='bold 11px monospace';ctx.fillStyle='#903e19';
+      ctx.fillText(obj.uuid.slice(0,8),x+6,y-8);ctx.restore();
+    }
   }
   if($('hd-stops').checked){
     for(const [topic,sample] of Object.entries(state.samples)){
@@ -126,6 +166,7 @@ function drawHD(){
   $('hd-status').textContent=`${hdMap.lanes.length} 条 Lanelet · ${enabled.length} 个非空规划图层 · map 坐标系`;
 }
 function refreshHD(){
+  refreshPlugins();
   if(hdLastState===state)return;hdLastState=state;
   refreshHDLayers();
   const ego=state.samples['/localization/kinematic_state']?.ego;

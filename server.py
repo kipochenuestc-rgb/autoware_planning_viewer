@@ -1,4 +1,4 @@
-"""Local web server. Copies the read-only container snapshot without ROS dependencies."""
+"""Local web server. Reads simulation snapshots and forwards parameter requests."""
 import json
 import subprocess
 import threading
@@ -13,6 +13,7 @@ latest = {'updated_at': 0, 'nodes': [], 'topics': {}, 'samples': {}}
 error = '正在连接仿真容器'
 map_cache = None
 map_mtime = None
+param_lock = threading.Lock()
 
 
 def load_map():
@@ -83,6 +84,42 @@ class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
+    def do_POST(self):
+        """仅允许本机同源页面操作当前仿真中已发现的规划节点。"""
+        host = self.headers.get("Host", "")
+        if (self.path != "/api/parameters" or host not in ("localhost:8765", "127.0.0.1:8765")
+                or self.headers.get("Origin") != "http://" + host
+                or self.headers.get_content_type() != "application/json"):
+            self.send_error(403)
+            return
+        try:
+            size = int(self.headers["Content-Length"])
+            if not 0 < size <= 1048576:
+                raise ValueError("请求长度无效")
+            req = json.loads(self.rfile.read(size))
+            if req["node"] not in {item["id"] for item in latest["nodes"]} or error:
+                raise ValueError("规划节点不可用，请刷新")
+            with param_lock:
+                script = (ROOT / "ros_params.py").read_text(encoding="utf-8")
+                proc = subprocess.run(
+                    ["docker", "exec", "-i", "-u", "aw", "autoware-planning-sim-d",
+                     "bash", "-c", 'source /opt/autoware/setup.bash; exec python3 -c "$1"',
+                     "params", script], input=json.dumps(req), capture_output=True,
+                    text=True, timeout=18)
+                if proc.returncode:
+                    raise RuntimeError("ROS 参数接口不可用，请刷新确认")
+                data = json.loads(proc.stdout)
+        except subprocess.TimeoutExpired:
+            data = {"error": "操作超时，请刷新核对当前值"}
+        except Exception as exc:
+            data = {"error": str(exc)}
+        body = json.dumps(data).encode()
+        self.send_response(400 if "error" in data else 200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         if self.path.split('?')[0] == '/api/map':
             try:
@@ -113,4 +150,4 @@ class Handler(SimpleHTTPRequestHandler):
 
 if __name__ == '__main__':
     threading.Thread(target=poll, daemon=True).start()
-    ThreadingHTTPServer(('0.0.0.0', 8765), Handler).serve_forever()
+    ThreadingHTTPServer(('127.0.0.1', 8765), Handler).serve_forever()

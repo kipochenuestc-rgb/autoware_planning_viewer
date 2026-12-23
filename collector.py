@@ -34,6 +34,15 @@ def compact(value, depth=0):
 
 
 def summarize(msg):
+    if hasattr(msg, 'markers'):
+        # Avoid serializing large marker polygons. The text markers carry BPP decisions.
+        markers = [{'ns': m.ns, 'id': m.id, 'text': m.text}
+                   for m in msg.markers if m.action == 0 and m.text and
+                   m.ns.startswith(('others_', 'target_objects_', 'avoidable_target_objects_', 'unavoidable_target_objects_')) and
+                   m.ns.endswith(('_info', '_info_reason'))]
+        return {'raw': {'markers': markers}}
+    if hasattr(msg, 'avoidance_info'):
+        return {'raw': {'avoidance_info': [compact(o) for o in msg.avoidance_info]}}
     result = {'raw': compact(msg)}
     if hasattr(msg, 'header'):
         result['frame_id'] = msg.header.frame_id
@@ -76,7 +85,10 @@ def summarize(msg):
                 p = pose.pose.position
                 label = max(obj.classification, key=lambda x: x.probability).label if obj.classification else 0
                 q = pose.pose.orientation
-                result['objects'].append({'x': p.x, 'y': p.y, 'z': p.z, 'label': label,
+                velocity = k.initial_twist_with_covariance.twist.linear
+                result['objects'].append({'uuid': bytes(obj.object_id.uuid).hex(),
+                                          'speed': compact(math.hypot(velocity.x, velocity.y)),
+                                          'x': p.x, 'y': p.y, 'z': p.z, 'label': label,
                                           'yaw': math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)),
                                           'length': obj.shape.dimensions.x, 'width': obj.shape.dimensions.y})
     if hasattr(msg, 'pose') and hasattr(msg.pose, 'pose'):
@@ -111,6 +123,9 @@ def main():
                 pass
 
         future.add_done_callback(received)
+    avoidance_topics = ('/behavior_path_planner/debug/static_obstacle_avoidance',
+                        '/behavior_path_planner/info/static_obstacle_avoidance',
+                        '/behavior_path_planner/debug/avoidance_debug_message_array')
     supported = {
         'Path', 'PathWithLaneId', 'Trajectory', 'LaneletRoute', 'RouteState',
         'Scenario', 'VelocityLimit', 'VelocityLimitClearCommand', 'PlanningFactorArray',
@@ -118,7 +133,7 @@ def main():
         'PoseStamped', 'PoseWithUuidStamped', 'Bool', 'CooperateStatusArray',
         'HazardLightsCommand', 'TurnIndicatorsCommand', 'OccupancyGrid',
         'Float32Stamped', 'Float64Stamped', 'Control', 'OperationModeState',
-        'Odometry', 'PredictedObjects', 'TrafficLightGroupArray', 'AutoModeStatus',
+        'Odometry', 'PredictedObjects', 'TrafficLightGroupArray', 'AutoModeStatus', 'StringStamped',
     }
 
     def receive(topic, msg):
@@ -147,7 +162,11 @@ def main():
             kind = 'container' if 'container' in name else 'transform' if 'transform_listener' in name else 'module'
             if kind == 'container':
                 update_components(full_name)
-            nodes.append({'id': full_name, 'name': name, 'kind': kind,
+            # 调参菜单只显示提供完整读取接口的节点。
+            service_names = {t for t, _ in services}
+            readable = all(full_name + '/' + suffix in service_names
+                           for suffix in ('list_parameters', 'get_parameters', 'describe_parameters'))
+            nodes.append({'parameter_service': readable, 'id': full_name, 'name': name, 'kind': kind,
                           'inputs': [t for t, _ in inputs], 'outputs': [t for t, _ in outputs],
                           'services': [{'name': t, 'types': types} for t, types in services
                                        if not t.endswith(('get_parameters', 'set_parameters', 'describe_parameters',
@@ -179,9 +198,10 @@ def main():
                         and endpoint.node_name != 'planner_web_observer'
                     })
             msg_type = info['type'].split('/')[-1]
-            if topic in subscriptions or msg_type not in supported or topic in ('/rosout', '/parameter_events'):
+            avoidance = topic.endswith(avoidance_topics) and msg_type in ('MarkerArray', 'AvoidanceDebugMsgArray')
+            if topic in subscriptions or (msg_type not in supported and not avoidance) or topic in ('/rosout', '/parameter_events'):
                 continue
-            if '/debug/' in topic and msg_type not in ('Path', 'PathWithLaneId', 'Trajectory'):
+            if not avoidance and '/debug/' in topic and msg_type not in ('Path', 'PathWithLaneId', 'Trajectory') and not topic.endswith('/debug/internal_state'):
                 continue
             try:
                 endpoints = node.get_publishers_info_by_topic(topic)

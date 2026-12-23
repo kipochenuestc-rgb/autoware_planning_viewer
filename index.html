@@ -4,14 +4,36 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Autoware · 规划观察台</title>
 <link rel="stylesheet" href="style.css">
-</head>
+<link rel="stylesheet" href="params.css"></head>
 <body>
 <header><div class="brand"><span class="brandmark">↗</span><div>Autoware <span class="muted">/ 规划观察台</span></div></div><div id="connection" class="status">连接中</div></header>
 <main>
 <section class="intro"><div><div class="eyebrow">PLANNING INSPECTOR</div><h1>从路线，到车辆下一步。</h1><p>点击模块，比较它收到的数据与发出的结果。</p></div><div id="overview" class="overview"></div></section>
+<button class="param-open" id="param-all">全部规划参数</button>
+<dialog id="params" aria-labelledby="param-title">
+    <div class="param-head"><strong id="param-title">规划参数</strong><span id="param-count"></span><button id="param-close" aria-label="关闭参数弹窗">关闭 ×</button></div>
+    <div class="param-body">
+        <div class="param-tools">
+            <select id="param-node" aria-label="规划节点"></select>
+            <select id="param-group" aria-label="参数分组"></select>
+            <input id="param-query" type="search" placeholder="搜索参数名或描述" aria-label="搜索参数">
+            <button id="param-refresh">刷新</button>
+        </div>
+        <div id="param-path"></div>
+        <div class="param-note">修改仅写入运行中的节点，重启后恢复启动配置。算法是否立即采用新值取决于模块回调。</div>
+        <div id="param-status" role="status">等待规划节点…</div>
+        <div id="param-list"></div>
+    </div>
+</dialog>
 <section class="hd-panel" id="hd-panel">
 <div class="graph-toolbar"><div><h2>HD Map · 规划结果叠加</h2><span id="hd-status" class="muted">正在读取新宿 Lanelet2 地图</span></div><div class="graph-controls"><label><input type="checkbox" id="hd-follow" checked> 跟随本车</label><label><input type="checkbox" id="hd-bounds"> 可行驶边界</label><label><input type="checkbox" id="hd-stops" checked> 停车与决策点</label><button id="hd-fit-plan">规划范围</button><button id="hd-fit-map">整张地图</button><button id="hd-expand">展开地图</button></div></div>
-<div class="hd-content"><div class="hd-viewport" id="hd-viewport"><canvas id="hd-canvas"></canvas><div class="hd-coordinates" id="hd-coordinates">map 坐标系 · 单位 m</div><div class="hd-legend"><span>灰色 · 车道 / 路缘</span><span class="ego-line">本车</span><span class="object-line">感知目标 / 决策</span></div></div><aside class="hd-layers"><div class="hd-layer-top"><strong>规划图层</strong><div><button id="hd-main">主输出</button><button id="hd-all">全部</button><button id="hd-none">清空</button></div></div><p>不同颜色对应不同话题。点击名称检查消息，勾选控制叠加。</p><div id="hd-layer-list"></div></aside></div>
+<div class="hd-content"><div class="hd-viewport" id="hd-viewport"><canvas id="hd-canvas"></canvas><div class="hd-coordinates" id="hd-coordinates">map 坐标系 · 单位 m</div><div class="hd-legend"><span>灰色 · 车道 / 路缘</span><span class="ego-line">本车</span><span class="object-line">感知目标 / 决策</span></div></div><aside class="hd-layers"><section id="av-panel">
+<div class="av-top"><strong>静态绕障诊断</strong><span id="av-status">等待模块状态</span><span id="av-total"></span><span id="av-signals"></span></div>
+<div id="av-empty">等待感知数据…</div>
+<div id="av-table" hidden><table><thead><tr><th>目标 / 速度</th><th>纵向距离 / 车道横偏</th><th>靠边比例 / 静止时长</th><th>BPP 筛选结果 / 原因</th></tr></thead><tbody id="av-rows"></tbody></table>
+<p>≈ 为沿车头方向的距离估算，后方为负。横偏和靠边比例取自 BPP，缺失值显示为 —。入选目标后仍需生成并检查路径。</p></div>
+<details><summary>本页最近的判定变化（<span id="av-count">0</span>/20）</summary><button id="av-clear">清空记录</button><div id="av-log"></div></details>
+</section><div class="plugin-heading"><strong>规划插件</strong><span>绿色为运行中，橙色为决策或候选。点击插件查看依据，点击「参数」单独调参。</span></div><div id="plugin-board"></div><div id="plugin-evidence" hidden></div><div class="hd-layer-top"><strong>地图图层</strong><div><button id="hd-main">主输出</button><button id="hd-all">全部</button><button id="hd-none">清空</button></div></div><div id="hd-layer-list"></div><details id="hd-extra-layers"><summary>候选、参考与其他输出</summary><div id="hd-extra-list"></div></details></aside></div>
 <div class="graph-detail" id="hd-detail">滚轮缩放 · 拖动平移 · 点击路径查看距离最近的规划点</div>
 </section>
 <section class="graph-panel" id="graph-panel">
@@ -37,5 +59,5 @@
 <script src="vendor/dagre.min.js"></script>
 <script src="app.js"></script>
 <script src="graph.js?v=core-view-3"></script>
-<script src="hdmap.js"></script>
-</body></html>
+<script src="plugins.js"></script><script src="avoidance.js"></script><script src="hdmap.js"></script>
+<script src="params.js"></script></body></html>
