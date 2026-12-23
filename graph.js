@@ -14,17 +14,25 @@ const graphSvg = $('node-graph'), graphLayer = $('graph-transform');
 const coreNodes = new Set(['mission_planner', 'behavior_path_planner',
   'behavior_velocity_planner', 'elastic_band_smoother', 'path_optimizer',
   'motion_velocity_planner', 'scenario_selector', 'velocity_smoother', 'planning_validator']);
-const coreBoundary = new Set(['/map/vector_map', '/localization/kinematic_state',
+const sensorInputs = new Map([
+  ['/perception/obstacle_segmentation/pointcloud', '障碍物点云 · PointCloud2'],
+  ['/perception/occupancy_grid_map/map', '占据栅格 · OccupancyGrid'],
+]);
+const coreBoundary = new Set([...sensorInputs.keys(), '/map/vector_map', '/localization/kinematic_state',
   '/perception/object_recognition/objects', '/perception/traffic_light_recognition/traffic_signals',
   '/perception/traffic_light_recognition/traffic_light_groups', '/planning/trajectory']);
 const corePairs = new Set([
-  'mission_planner>behavior_path_planner',
+  'mission_planner>behavior_path_planner', 'mission_planner>route_selector',
+  'mission_planner>freespace_planner', 'costmap_generator>freespace_planner', 'costmap_generator>behavior_path_planner',
+  'freespace_planner>scenario_selector',
   'behavior_path_planner>behavior_velocity_planner', 'behavior_velocity_planner>elastic_band_smoother',
   'elastic_band_smoother>path_optimizer', 'path_optimizer>motion_velocity_planner',
   'motion_velocity_planner>scenario_selector', 'scenario_selector>velocity_smoother',
   'velocity_smoother>planning_validator',
 ]);
 function coreBoundaryConsumer(topic, name) {
+  // 调用方已按实时订阅关系过滤，保留两路感知输入的所有订阅者。
+  if (sensorInputs.has(topic)) return true;
   if (topic === '/map/vector_map') return name === 'mission_planner';
   if (topic === '/localization/kinematic_state') return name === 'behavior_path_planner';
   if (topic === '/perception/object_recognition/objects') return ['behavior_path_planner', 'motion_velocity_planner'].includes(name);
@@ -32,6 +40,7 @@ function coreBoundaryConsumer(topic, name) {
 }
 
 function applyGraphView() {
+  $('graph-actual').textContent = Math.round(graphView.scale * 100) + '%';
   graphLayer.setAttribute('transform', `translate(${graphView.x} ${graphView.y}) scale(${graphView.scale})`);
 }
 function fitGraph() {
@@ -43,6 +52,8 @@ function fitGraph() {
 }
 function graphTopicLabel(topics) {
   const name = topics.find(t => isGeometry(t)) || topics[0];
+  if (sensorInputs.has(name)) return sensorInputs.get(name).split(' · ')[0];
+  if (name.endsWith('/costmap_generator/occupancy_grid')) return '泊车栅格 · 内部';
   return short(name) + (topics.length > 1 ? ` +${topics.length - 1}` : '');
 }
 function isGraphNoise(topic) {
@@ -56,7 +67,9 @@ function refreshGraph() {
   refreshComponents();
   const showInfrastructure = $('graph-infra').checked, showDebug = $('graph-debug').checked;
   const full = $('graph-full').checked;
-  let nodes = state.nodes.filter(n => full ? showInfrastructure || n.kind === 'module' : coreNodes.has(n.name) || (showInfrastructure && n.kind !== 'module'));
+  // 主链只精简连线，保留组件管理器实际返回的所有成员。
+  const loaded = new Set(Object.values(state.components || {}).flat());
+  let nodes = state.nodes.filter(n => full ? showInfrastructure || n.kind === 'module' : coreNodes.has(n.name) || loaded.has(n.id) || (showInfrastructure && n.kind !== 'module'));
   const names = new Map(nodes.map(n => [n.id, n.name]));
   const ids = new Set(nodes.map(n => n.id)), pairs = new Map();
   for (const [topic, info] of Object.entries(state.topics)) {
@@ -101,7 +114,7 @@ function refreshGraph() {
   graphSignature = nextSignature;
   graphNodes = nodes; graphEdges = edges;
   const layout = new dagre.graphlib.Graph({compound: true});
-  layout.setGraph({rankdir: 'LR', nodesep: 44, ranksep: 150, marginx: 24, marginy: 24});
+  layout.setGraph({rankdir: 'LR', nodesep: 60, ranksep: full ? 150 : 48, marginx: 24, marginy: 24});
   layout.setDefaultEdgeLabel(() => ({}));
   for (const n of nodes) layout.setNode(n.id, {width: 236, height: 74});
   const visibleIds = new Set(nodes.map(n => n.id));
@@ -117,7 +130,7 @@ function refreshGraph() {
   graphWidth = layout.graph().width; graphHeight = layout.graph().height;
   const groupBoxes = groups.map(group => {
     const p = layout.node(group.id), color = containerColor(group.container);
-    return `<g class="graph-container" data-container="${esc(group.container)}" transform="translate(${p.x - p.width / 2} ${p.y - p.height / 2})"><rect width="${p.width}" height="${p.height}" rx="14" fill="${color}" fill-opacity=".06" stroke="${color}" stroke-width="2" stroke-dasharray="8 4"/><text x="14" y="22" fill="${color}">${esc(group.container.split('/').pop())}</text><title>${esc(group.container)}</title></g>`;
+    return `<g class="graph-container" data-container="${esc(group.container)}" transform="translate(${p.x - p.width / 2} ${p.y - p.height / 2})"><rect width="${p.width}" height="${p.height}" rx="14" fill="${color}" fill-opacity=".06" stroke="${color}" stroke-width="2" stroke-dasharray="8 4"/><text x="9" y="21" fill="${color}">${esc(group.container.split('/').pop())} · ${group.members.length} 节点</text><title>${esc([group.container, ...group.members].join('\n'))}</title></g>`;
   }).join('');
   const paths = edges.map((edge, index) => {
     const geometry = layout.edge(edge.source, edge.target);
@@ -125,24 +138,25 @@ function refreshGraph() {
     return `<g class="graph-edge" data-edge="${index}"><path class="edge-visible" d="${d}" marker-end="url(#arrow)"/><path class="edge-hit" d="${d}"/><rect x="${geometry.x - 88}" y="${geometry.y - 11}" width="176" height="22" rx="4"/><text x="${geometry.x}" y="${geometry.y + 4}" text-anchor="middle">${esc(graphTopicLabel(edge.topics))}</text><title>${esc(edge.topics.join('\n'))}</title></g>`;
   }).join('');
   const boxes = nodes.map(n => {
-    const p = layout.node(n.id), title = n.kind === 'boundary' ? (n.role === 'input' ? 'Planning 外部输入' : 'Planning 对外输出') : catalog[n.name]?.[0] || (n.kind === 'container' ? '组件容器' : '坐标变换监听');
+    const p = layout.node(n.id), title = n.kind === 'boundary' ? (n.role === 'input' ? (sensorInputs.get(n.name) || 'Planning 外部输入') : 'Planning 对外输出') : catalog[n.name]?.[0] || (n.kind === 'container' ? '组件容器' : n.kind === 'transform' ? '坐标变换监听' : n.name);
     const label = n.kind === 'boundary' ? short(n.name) : n.name;
     const name = label.length > 32 ? label.slice(0, 29) + '…' : label;
     return `<g class="graph-node ${n.kind} ${n.role || ''}" data-graph-node="${esc(n.id)}" transform="translate(${p.x - 118} ${p.y - 37})" tabindex="0" role="button" aria-label="${esc(title)}"><rect width="236" height="74" rx="9"/><text x="16" y="30" class="graph-title">${esc(title)}</text><text x="16" y="52" class="graph-name">${esc(name)}</text><title>${esc(n.name)}</title></g>`;
   }).join('');
   graphLayer.innerHTML = groupBoxes + paths + boxes;
-  $('graph-count').textContent = `${full ? '完整视图' : '主链视图（显示主要连接）'} · ${nodes.length} 个节点 · ${groups.length} 个容器分组 · ${edges.length} 组连接`;
+  $('graph-count').textContent = `${full ? '完整视图' : '主链视图'} · ${groups.length} 个容器 · ${groups.reduce((sum, g) => sum + g.members.length, 0)} 个容器内节点 · ${nodes.filter(n => n.kind === "module" && !loaded.has(n.id)).length} 个独立功能节点 · ${edges.length} 组连接`;
   graphLayer.querySelectorAll('[data-graph-node]').forEach(el => {
     const select = () => {
       if (graphMoved) return;
       const n = nodes.find(n => n.id === el.dataset.graphNode);
+      if (modal.open) jump.value = n.id;
       if (n.kind === 'boundary') {
-        $('graph-detail').innerHTML = `<strong>${n.role === 'input' ? 'Planning 外部输入' : 'Planning 对外输出'}</strong> · ${esc(n.name)}<br>${n.role === 'input' ? '外部发布节点' : '外部订阅节点'} · ${esc(n.peers.join(' · '))}`;
+        $('graph-detail').innerHTML = `<strong>${n.role === 'input' ? (sensorInputs.get(n.name) || 'Planning 外部输入') : 'Planning 对外输出'}</strong> · ${esc(n.name)}<br>${n.role === 'input' ? '外部发布节点' : '外部订阅节点'} · ${esc(n.peers.join(' · '))}`;
         return;
       }
       chooseNode(n.id); highlightGraph();
       $('graph-detail').innerHTML = `<strong>${esc(catalog[n.name]?.[0] || n.name)}</strong> · ${n.inputs.length} 个输入话题 · ${n.outputs.length} 个输出话题 <button id="graph-go-module">查看下方模块详情 ↓</button>`;
-      $('graph-go-module').onclick = () => $('module-workspace').scrollIntoView({behavior: 'smooth'});
+      $('graph-go-module').onclick = showModuleFromGraph;
     };
     el.onclick = select;
     el.onkeydown = event => { if (event.key === 'Enter') select(); };
@@ -155,10 +169,12 @@ function refreshGraph() {
     $('graph-detail').querySelectorAll('[data-edge-topic]').forEach(button => button.onclick = () => {
       const input = edge.boundary === 'input';
       chooseNode(input ? edge.target : edge.source); selectedTopic = edge.topics[Number(button.dataset.edgeTopic)]; direction = input ? 'inputs' : 'outputs'; render(); highlightGraph();
-      $('module-workspace').scrollIntoView({behavior: 'smooth'});
+      showModuleFromGraph();
     });
   });
-  fitGraph(); highlightGraph();
+  if ($('graph-modal').open) populateGraphJump();
+  else fitGraph();
+  highlightGraph();
 }
 function refreshComponents() {
   const components = state.components || {};
@@ -169,7 +185,7 @@ function refreshComponents() {
   $('component-list').innerHTML = Object.entries(components).map(([container, members]) =>
     `<section class="component-card" style="--container-color:${containerColor(container)}"><strong>${esc(container.split('/').pop())}</strong><div>${members.map(id => {
       const node = state.nodes.find(n => n.id === id);
-      return `<button data-component-node="${esc(id)}" title="${esc(id)}">${esc(catalog[node?.name]?.[0] || id.split('/').pop())}</button>`;
+      return `<button data-component-node="${esc(id)}" title="${esc(id)}">${esc(catalog[node?.name]?.[0] || '组件节点')}<code>${esc(id.split('/').pop())}</code></button>`;
     }).join('')}</div></section>`).join('') || '<div class="muted">正在查询组件装载关系…</div>';
   document.querySelectorAll('[data-component-node]').forEach(button => button.onclick = () => {
     if (state.nodes.some(n => n.id === button.dataset.componentNode)) chooseNode(button.dataset.componentNode);
@@ -189,7 +205,7 @@ function refreshBoundaryLists() {
   for (const role of ['input', 'output']) {
     $(`boundary-${role}-count`).textContent = `(${lists[role].length} 个话题)`;
     $(`boundary-${role}-list`).innerHTML = lists[role].map((topic, i) =>
-      `<button data-boundary-role="${role}" data-boundary-index="${i}">${esc(topic)}</button>`
+      `<button data-boundary-role="${role}" data-boundary-index="${i}">${sensorInputs.has(topic) ? esc(sensorInputs.get(topic)) + ' · ' : ''}${esc(topic)}</button>`
     ).join('') || '<span class="muted">正在发现外部接口…</span>';
   }
   document.querySelectorAll('[data-boundary-role]').forEach(button => button.onclick = () => {
@@ -200,7 +216,7 @@ function refreshBoundaryLists() {
       chooseNode(internal); selectedTopic = topic; direction = role === 'input' ? 'inputs' : 'outputs'; render();
     }
     $('graph-boundary').checked = true;
-    $('graph-focus').checked = true;
+    $('graph-focus').checked = !sensorInputs.has(topic);
     refreshGraph();
     $('graph-detail').innerHTML = `<strong>${role === 'input' ? '外部输入 → Planning' : 'Planning → 外部输出'}</strong> · ${esc(topic)}<br>${esc((role === 'input' ? info.external_publishers : info.external_subscribers).join(' · '))}`;
   });
@@ -248,9 +264,72 @@ $('graph-debug').onchange = refreshGraph;
 $('graph-boundary').onchange = refreshGraph;
 $('graph-full').onchange = refreshGraph;
 $('graph-focus').onchange = refreshGraph;
-$('graph-expand').onclick = () => {
-  const expanded = $('graph-panel').classList.toggle('expanded');
-  $('graph-expand').textContent = expanded ? '收起' : '展开'; requestAnimationFrame(fitGraph);
+const modal = $('graph-modal');
+const jump = $('graph-jump');
+const stage = $('graph-stage');
+const graphDetail = $('graph-detail');
+
+// 弹窗复用原图，保留选中状态和节点、话题的点击逻辑。
+function openGraph() {
+    if (modal.open) return;
+    modal.append(stage, graphDetail);
+    modal.showModal();
+    populateGraphJump();
+}
+
+// 使用布局坐标定位，避免把整条规划链压缩到窗口宽度。
+function centerGraphNode(id) {
+    const item = [...graphLayer.querySelectorAll('[data-graph-node]')]
+        .find(el => el.dataset.graphNode === id);
+    if (!item) return fitGraph();
+    const rect = item.querySelector('rect').getBoundingClientRect();
+    const viewport = graphSvg.getBoundingClientRect();
+    const x = (rect.left + rect.width / 2 - viewport.left - graphView.x) / graphView.scale;
+    const y = (rect.top + rect.height / 2 - viewport.top - graphView.y) / graphView.scale;
+    const scale = Math.max(.2, Math.min(1.2, (viewport.width - 28) / 236));
+    graphView = {scale, x: viewport.width / 2 - x * scale, y: viewport.height / 2 - y * scale};
+    applyGraphView();
+}
+
+// 选择器同时包含内部节点和外部输入输出。
+function populateGraphJump() {
+    jump.replaceChildren();
+    for (const n of graphNodes) {
+        const label = n.kind === 'boundary' ? sensorInputs.get(n.name) || short(n.name)
+            : [catalog[n.name]?.[0], n.name].filter(Boolean).join(' · ');
+        jump.add(new Option(label, n.id));
+    }
+    if (graphNodes.some(n => n.id === selectedNode)) jump.value = selectedNode;
+    centerGraphNode(jump.value);
+}
+
+// 以视口中心为锚点缩放。
+function zoomGraph(scale) {
+    const ratio = Math.min(3, Math.max(.05, scale)) / graphView.scale;
+    graphView.x = graphSvg.clientWidth / 2 * (1 - ratio) + graphView.x * ratio;
+    graphView.y = graphSvg.clientHeight / 2 * (1 - ratio) + graphView.y * ratio;
+    graphView.scale *= ratio;
+    applyGraphView();
+}
+
+// 先退出模态窗口再滚动到页面下方的节点详情。
+function showModuleFromGraph() {
+    if (modal.open) modal.close();
+    requestAnimationFrame(() => $('module-workspace').scrollIntoView({behavior: 'smooth'}));
+}
+
+jump.onchange = () => centerGraphNode(jump.value);
+$('graph-expand').onclick = openGraph;
+$('graph-open-inline').onclick = openGraph;
+stage.ondblclick = openGraph;
+$('graph-minus').onclick = () => zoomGraph(graphView.scale / 1.25);
+$('graph-plus').onclick = () => zoomGraph(graphView.scale * 1.25);
+$('graph-actual').onclick = () => zoomGraph(1);
+$('graph-overview').onclick = fitGraph;
+$('graph-close').onclick = () => modal.close();
+modal.onclose = () => {
+    $('graph-panel').append(stage, graphDetail);
+    fitGraph();
 };
-window.addEventListener('resize', fitGraph);
+window.addEventListener('resize', () => modal.open ? centerGraphNode(jump.value) : fitGraph());
 setInterval(refreshGraph, 1200);
