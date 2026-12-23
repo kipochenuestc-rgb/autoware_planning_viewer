@@ -161,6 +161,7 @@ function drawHD(){
     ctx.fillStyle='#183e36';ctx.font='bold 11px Inter,sans-serif';ctx.fillText('EGO · '+ego.speed.toFixed(2)+' m/s',x+12,y+23);
   }
   if(route?.goal){const [x,y]=hdScreen(...route.goal);ctx.strokeStyle='#087f69';ctx.lineWidth=2;ctx.strokeRect(x-6,y-6,12,12);ctx.fillStyle='#087f69';ctx.fillText('GOAL',x+10,y);}
+  window.drawMapGesture?.(ctx);
   const scaleMeters=[1,2,5,10,20,50,100,200,500].find(m=>m*hdView.scale>=65)||500;
   const px=scaleMeters*hdView.scale;ctx.strokeStyle='#314f42';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(w-25-px,h-28);ctx.lineTo(w-25,h-28);ctx.stroke();ctx.fillStyle='#314f42';ctx.font='11px Inter,sans-serif';ctx.fillText(scaleMeters+' m',w-25-px,h-36);
   $('hd-status').textContent=`${hdMap.lanes.length} 条 Lanelet · ${enabled.length} 个非空规划图层 · map 坐标系`;
@@ -185,7 +186,7 @@ hdCanvas.addEventListener('pointermove',event=>{
   if(hdDrag){const dx=event.clientX-hdDrag.x,dy=event.clientY-hdDrag.y;if(Math.hypot(dx,dy)>3)hdMoved=true;if(hdMoved){$('hd-follow').checked=false;hdView.x=hdDrag.cx-dx/hdView.scale;hdView.y=hdDrag.cy+dy/hdView.scale;drawHD();}}
 });
 hdCanvas.addEventListener('pointerup',event=>{
-  hdDrag=null;if(hdMoved)return;
+  if(!hdDrag)return;hdDrag=null;if(hdMoved)return;
   const r=hdCanvas.getBoundingClientRect(),p=hdWorld(event.clientX-r.left,event.clientY-r.top);let nearest=null;
   for(const [topic,layer] of hdLayers)if(layer.enabled)for(const [index,point] of (state.samples[topic]?.points||[]).entries()){
     const d=Math.hypot(p[0]-point[0],p[1]-point[1]);if(!nearest||d<nearest.d)nearest={d,topic,index,point};

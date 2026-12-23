@@ -31,3 +31,9 @@
 .param-open:hover,.plugin-card .param-open:hover{background:#d8eee5}
 #param-all{margin:0 0 14px;padding:8px 14px}
 @media(max-width:650px){#params.scoped .param-tools{grid-template-columns:1fr 64px}#params.scoped #param-group{grid-column:1/-1}}
+#params .pr-info{cursor:help}
+#params .pr-info b{display:inline-block;max-width:100%}
+#params .pr-tip{position:fixed;z-index:10;pointer-events:none;max-width:min(430px,calc(100vw - 16px));padding:11px 15px;border-radius:8px;background:#153d36;color:#fff;box-shadow:0 5px 18px #10282536;font:13px/1.6 "Microsoft YaHei",sans-serif;overflow-wrap:anywhere}
+#params .pr-tip strong{display:block;font-size:15px}
+#params .pr-tip div{color:#c9eee3;margin-top:3px}
+#params .pr-tip small{display:block;color:#aeddcf;margin-top:4px}

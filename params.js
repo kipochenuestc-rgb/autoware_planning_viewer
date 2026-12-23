@@ -62,6 +62,7 @@
         if (busy || row.value === value) return;
         if (!confirm([targetId(), row.name, '当前值  ' + row.value, '新值  ' + value,
             '确认写入仿真节点？'].join('\n'))) return;
+        hideTip();
         lock(true);
         status('写入并回读中…');
         try {
@@ -76,6 +77,36 @@
         }
     }
 
+    // 提示框放在对话框内，避开列表的滚动裁剪。
+    const tip = element('div', '', 'pr-tip');
+    tip.id = 'param-tip';
+    tip.setAttribute('role', 'tooltip');
+    tip.hidden = true;
+    dialog.append(tip);
+
+    // 对靠近边缘的行调整方向，保持完整说明可见。
+    function showTip(line, row) {
+        const cn = describePlanningParam(row.name);
+        tip.replaceChildren(element('strong', cn.title));
+        if (cn.path) tip.append(element('div', cn.path));
+        if (row.type === 1) tip.append(element('small', 'true 表示是，false 表示否'));
+        tip.hidden = false;
+        const r = line.getBoundingClientRect();
+        const left = Math.max(8, Math.min(r.left + 10, innerWidth - tip.offsetWidth - 8));
+        const top = r.top > tip.offsetHeight + 12 ? r.top - tip.offsetHeight - 6 : r.bottom + 6;
+        tip.style.left = left + 'px';
+        tip.style.top = Math.max(8, Math.min(top, innerHeight - tip.offsetHeight - 8)) + 'px';
+    }
+
+    // 滚动、刷新和关闭弹窗时清理悬浮说明。
+    function hideTip() {
+        tip.hidden = true;
+    }
+    list.addEventListener('scroll', hideTip);
+    dialog.addEventListener('scroll', hideTip);
+    dialog.addEventListener('close', hideTip);
+    window.addEventListener('resize', hideTip);
+
     // 布尔量使用下拉框，数组按 JSON 编辑，长文本允许展开。
     function renderRow(row) {
         const line = element('div', '', 'pr-line');
@@ -87,7 +118,13 @@
         if (row.type === 1) editor.append(new Option('true'), new Option('false'));
         if (editor.tagName === 'TEXTAREA') editor.rows = 1;
         editor.value = row.value;
-        editor.title = row.value;
+        editor.setAttribute('aria-description', describePlanningParam(row.name).search);
+        line.onpointerenter = () => showTip(line, row);
+        line.onpointerleave = hideTip;
+        editor.onfocus = () => showTip(line, row);
+        editor.onblur = hideTip;
+        editor.onpointerdown = hideTip;
+        info.onclick = () => showTip(line, row);
         editor.setAttribute('aria-label', row.name);
         editor.disabled = row.readonly;
         const button = element('button', row.readonly ? '只读' : '应用');
@@ -100,9 +137,10 @@
 
     // 按一级命名空间以及关键词筛选全部已读参数。
     function render() {
+        hideTip();
         const words = query.value.toLowerCase().trim().split(/\s+/);
         const matches = rows.filter(row =>
-            words.every(word => (row.name + ' ' + row.hint).toLowerCase().includes(word)));
+            words.every(word => (row.name + ' ' + row.hint + ' ' + row.zh).toLowerCase().includes(word)));
         const shown = matches.filter(row => !group.value || groupKey(row.name) === group.value);
         get('count').textContent = shown.length + ' / ' + rows.length;
         list.replaceChildren(...shown.map(renderRow));
@@ -124,6 +162,7 @@
     // 仅在切换节点或手动刷新时拉取，避免地图刷新覆盖正在编辑的值。
     async function load(reset) {
         if (busy || !node.value) return;
+        hideTip();
         lock(true);
         const prev = reset ? '' : group.value;
         if (reset) query.value = '';
@@ -140,6 +179,7 @@
                 const keys = scopes[moduleName] || [moduleName];
                 rows = rows.filter(row => keys.includes(row.name.split('.')[0]));
             }
+            for (const row of rows) row.zh = describePlanningParam(row.name).search;
             const counts = new Map();
             for (const row of rows) {
                 const key = groupKey(row.name);

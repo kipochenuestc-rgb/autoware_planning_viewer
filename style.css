@@ -88,3 +88,16 @@ body:has(#graph-modal[open]){overflow:hidden}
 #graph-open-inline:hover{background:#056653}
 #graph-modal #graph-open-inline{display:none}
 @media(max-width:690px){#graph-stage .graph-direction-legend{right:142px;flex-wrap:wrap;gap:5px 10px}}
+.map-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:10px 16px 4px;background:#fff}
+.map-tools button,.map-tools input{border:1px solid #cfdfd6;padding:7px 10px;border-radius:6px;background:#f7faf8;color:#214e42;font:500 13px/1.35 Inter,"Microsoft YaHei",sans-serif;cursor:pointer}
+.map-tools button:hover{border-color:#08846c}
+.map-tools button[aria-pressed=true]{background:#087f69;color:#fff;border-color:#087f69}
+.map-tools button:disabled{cursor:wait;opacity:.6}
+.map-tools label{font-size:12px;color:#445f56;white-space:nowrap}
+.map-tools input{width:70px;cursor:text;background:white}
+#map-clear{margin-left:auto;color:#ad372f;background:#fff7f6;border-color:#e8c7c3}
+#map-feedback{padding:5px 17px 10px;font-size:12px;color:#426459;border-bottom:1px solid var(--line)}
+#map-feedback.bad{color:#aa3026}
+#hd-canvas.placing{cursor:crosshair}
+.hd-viewport :is(.hd-legend,.hd-coordinates){pointer-events:none}
+@media(max-height:740px){.hd-panel.expanded .hd-layers{max-height:25vh}.hd-panel.expanded{overflow:auto}}

@@ -16,7 +16,7 @@
         <div class="param-tools">
             <select id="param-node" aria-label="规划节点"></select>
             <select id="param-group" aria-label="参数分组"></select>
-            <input id="param-query" type="search" placeholder="搜索参数名或描述" aria-label="搜索参数">
+            <input id="param-query" type="search" placeholder="搜索中文或英文参数名" aria-label="搜索参数">
             <button id="param-refresh">刷新</button>
         </div>
         <div id="param-path"></div>
@@ -27,6 +27,19 @@
 </dialog>
 <section class="hd-panel" id="hd-panel">
 <div class="graph-toolbar"><div><h2>HD Map · 规划结果叠加</h2><span id="hd-status" class="muted">正在读取新宿 Lanelet2 地图</span></div><div class="graph-controls"><label><input type="checkbox" id="hd-follow" checked> 跟随本车</label><label><input type="checkbox" id="hd-bounds"> 可行驶边界</label><label><input type="checkbox" id="hd-stops" checked> 停车与决策点</label><button id="hd-fit-plan">规划范围</button><button id="hd-fit-map">整张地图</button><button id="hd-expand">展开地图</button></div></div>
+<div class="map-tools" role="group" aria-label="仿真地图工具">
+    <button data-tool="pan" aria-pressed="true" title="拖动地图，点击轨迹点查看信息">✥ 平移</button>
+    <button data-tool="initial" title="2D Pose Estimate">↗ 初始位姿</button>
+    <button data-tool="goal" title="2D Goal Pose">⚑ 终点</button>
+    <button data-tool="rough" title="2D Rough Goal Pose">◎ 粗略终点</button>
+    <button data-tool="checkpoint" title="2D Checkpoint Pose">⚐ 途经点</button>
+    <button data-tool="pedestrian" title="2D Dummy Pedestrian">行人</button>
+    <button data-tool="car" title="2D Dummy Car">小车</button>
+    <button data-tool="bus" title="2D Dummy Bus">公交车</button>
+    <label>目标速度 <input type="number" id="dummy-speed" min="0" max="30" step="0.1" value="0"> m/s</label>
+    <button id="map-clear" title="Delete All Objects">清空模拟目标</button>
+</div>
+<div id="map-feedback" role="status">选择工具后，在地图上按住左键拖出朝向，松开发送。右键或 Esc 取消。</div>
 <div class="hd-content"><div class="hd-viewport" id="hd-viewport"><canvas id="hd-canvas"></canvas><div class="hd-coordinates" id="hd-coordinates">map 坐标系 · 单位 m</div><div class="hd-legend"><span>灰色 · 车道 / 路缘</span><span class="ego-line">本车</span><span class="object-line">感知目标 / 决策</span></div></div><aside class="hd-layers"><section id="av-panel">
 <div class="av-top"><strong>静态绕障诊断</strong><span id="av-status">等待模块状态</span><span id="av-total"></span><span id="av-signals"></span></div>
 <div id="av-empty">等待感知数据…</div>
@@ -73,4 +86,4 @@
 <script src="app.js"></script>
 <script src="graph.js?v=core-view-3"></script>
 <script src="plugins.js"></script><script src="avoidance.js"></script><script src="hdmap.js"></script>
-<script src="params.js"></script></body></html>
+<script src="map-tools.js"></script><script src="param-zh.js"></script><script src="params.js"></script></body></html>

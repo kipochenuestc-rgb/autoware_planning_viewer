@@ -85,9 +85,9 @@ class Handler(SimpleHTTPRequestHandler):
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
     def do_POST(self):
-        """仅允许本机同源页面操作当前仿真中已发现的规划节点。"""
+        """仅允许本机同源页面操作仿真参数与地图工具。"""
         host = self.headers.get("Host", "")
-        if (self.path != "/api/parameters" or host not in ("localhost:8765", "127.0.0.1:8765")
+        if (self.path not in ("/api/parameters", "/api/map-tool") or host not in ("localhost:8765", "127.0.0.1:8765")
                 or self.headers.get("Origin") != "http://" + host
                 or self.headers.get_content_type() != "application/json"):
             self.send_error(403)
@@ -97,20 +97,28 @@ class Handler(SimpleHTTPRequestHandler):
             if not 0 < size <= 1048576:
                 raise ValueError("请求长度无效")
             req = json.loads(self.rfile.read(size))
-            if req["node"] not in {item["id"] for item in latest["nodes"]} or error:
+            is_map = self.path == "/api/map-tool"
+            if is_map:
+                if error or time.time() - latest.get("updated_at", 0) > 6:
+                    raise ValueError("仿真数据已断开，请等待恢复后操作")
+                if req.get("action") != "clear":
+                    x0, y0, x1, y1 = json.loads(load_map())["bounds"]
+                    if not (x0 <= req["x"] <= x1 and y0 <= req["y"] <= y1):
+                        raise ValueError("位置超出地图范围")
+            elif req["node"] not in {item["id"] for item in latest["nodes"]} or error:
                 raise ValueError("规划节点不可用，请刷新")
             with param_lock:
-                script = (ROOT / "ros_params.py").read_text(encoding="utf-8")
+                script = (ROOT / ("map_tools.py" if is_map else "ros_params.py")).read_text(encoding="utf-8")
                 proc = subprocess.run(
                     ["docker", "exec", "-i", "-u", "aw", "autoware-planning-sim-d",
                      "bash", "-c", 'source /opt/autoware/setup.bash; exec python3 -c "$1"',
                      "params", script], input=json.dumps(req), capture_output=True,
                     text=True, timeout=18)
                 if proc.returncode:
-                    raise RuntimeError("ROS 参数接口不可用，请刷新确认")
+                    raise RuntimeError("ROS 接口不可用，请刷新确认")
                 data = json.loads(proc.stdout)
         except subprocess.TimeoutExpired:
-            data = {"error": "操作超时，请刷新核对当前值"}
+            data = {"error": "操作超时，请先核对仿真状态"}
         except Exception as exc:
             data = {"error": str(exc)}
         body = json.dumps(data).encode()
