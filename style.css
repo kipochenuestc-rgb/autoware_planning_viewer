@@ -145,3 +145,28 @@ body:has(#graph-modal[open]){overflow:hidden}
 #path-legend button:hover,#path-legend button[aria-pressed=true]{background:#d9eee5;color:#075a47}
 .hd-viewport :is(.hd-legend,.hd-coordinates){pointer-events:none}
 @media(max-height:740px){.hd-panel.expanded .hd-layers{max-height:25vh}.hd-panel.expanded{overflow:auto}}
+
+#graph-plugin-card{position:absolute;z-index:4;right:14px;top:62px;width:min(340px,calc(100% - 28px));max-height:calc(100% - 84px);overflow:auto;overscroll-behavior:contain;background:white;border:1px solid #d1e4db;border-top:3px solid #087f69;border-radius:10px;box-shadow:0 5px 25px #153f3224;padding:12px;color:#193e34;font-size:13px}
+#graph-modal #graph-plugin-card{top:14px}
+.gp-heading,.gp-row{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.gp-heading button{background:none;border:0;cursor:pointer;color:#476359;font-size:18px}
+#graph-plugin-card code{display:block;font:12px/1.5 Consolas,monospace;overflow-wrap:anywhere;color:#536f66}
+.gp-content>b{display:block;padding:9px 0;color:#076e5b}
+.gp-row{border-top:1px solid #dde8e3;padding:8px 6px}
+.gp-row small{font-size:11px;text-align:right}
+.gp-row.running{background:#dcf6e8;color:#00603d}
+.gp-row.decision{background:#fff4de;color:#864500}
+
+#node-graph .graph-edge text{font-size:12px}
+#node-graph .graph-edge.boundary-input .edge-visible{stroke-width:3.2}
+#node-graph .graph-edge.boundary-input text{fill:#275f9c}
+#node-graph .graph-edge:hover .edge-visible{stroke-width:5}
+#node-graph .graph-edge:hover rect{stroke:#87a9bb;fill:white}
+
+.graph-node.module .module-count{font:600 14px 'Microsoft YaHei',sans-serif;fill:#60776d}
+.graph-node.module.plain-node:not(.selected) rect{fill:#fff}
+.graph-node.module.empty-plugins:not(.selected) rect{fill:#f2f5f4;stroke-dasharray:6 3}
+.graph-node.module.has-plugins:not(.selected) rect{fill:#d4f5e5}
+.graph-node.module.has-plugins .module-count{fill:#00664e;font-weight:700}
+.graph-node.module.selected rect{fill:#bce8d7}
+#graph-plugin-card .gp-content p{line-height:1.6;margin:8px 0}

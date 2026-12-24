@@ -19,9 +19,39 @@ param_lock = threading.Lock()
 drive_lock = threading.Lock()
 
 
+def sample_bound(points, count):
+    """按累计弧长等比例采样，避免左右边界点数不同造成错位。"""
+    distances = [0.0]
+    for a, b in zip(points, points[1:]):
+        distances.append(distances[-1] + math.dist(a[:2], b[:2]))
+    index = 1
+    for i in range(count + 1):
+        target = distances[-1] * i / count
+        while index < len(points) - 1 and distances[index] < target:
+            index += 1
+        a, b = points[index - 1], points[index]
+        span = distances[index] - distances[index - 1]
+        ratio = (target - distances[index - 1]) / span if span else 0
+        yield [a[j] + ratio * (b[j] - a[j]) for j in (0, 1)]
+
+
+def road_center(left, right):
+    """由左右界中点构造显示中线，沿行驶方向观察时左界应在左侧。"""
+    length = max(sum(math.dist(a[:2], b[:2]) for a, b in zip(line, line[1:]))
+                 for line in (left, right))
+    count = max(1, math.ceil(length / 1.5))
+    pairs = list(zip(sample_bound(left, count), sample_bound(right, count)))
+    center = [[round((l[i] + r[i]) / 2, 3) for i in (0, 1)] for l, r in pairs]
+    cross = sum((b[0] - a[0]) * (l[1] - r[1]) - (b[1] - a[1]) * (l[0] - r[0])
+                for a, b, (l, r) in zip(center, center[1:], pairs))
+    return center if cross >= 0 else center[::-1]
+
+
 def load_map():
     global map_cache, map_mtime
     path = Path.home() / 'autoware_data/bpp_pass_run/map/lanelet2_map.osm'
+    if CONTAINER == 'autoware-planning-sim-d' or not path.is_file():
+        path = ROOT.parent / 'map/lanelet2_map.osm'
     modified = path.stat().st_mtime
     if modified == map_mtime:
         return map_cache
@@ -53,10 +83,12 @@ def load_map():
         right = ways.get(refs.get('right'), {}).get('points', [])
         if not left or not right:
             continue
-        if math.dist(left[0][:2], right[0][:2]) > math.dist(left[0][:2], right[-1][:2]):
+        if (math.dist(left[0][:2], right[0][:2]) + math.dist(left[-1][:2], right[-1][:2]) >
+                math.dist(left[0][:2], right[-1][:2]) + math.dist(left[-1][:2], right[0][:2])):
             right = right[::-1]
         lanes.append({'id': item.get('id'), 'subtype': tags.get('subtype', ''),
-                      'polygon': left + right[::-1]})
+                      'center': road_center(left, right) if tags.get('subtype') == 'road' else [],
+                      'one_way': tags.get('one_way', 'yes'), 'polygon': left + right[::-1]})
     if not nodes:
         raise ValueError('Map has no local_x/local_y coordinates')
     xs = [p[0] for p in nodes.values()]

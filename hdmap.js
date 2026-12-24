@@ -137,7 +137,7 @@ function drawHD(){
 
 // 仅在视角、路线或像素密度改变时重画静态道路。
 function drawRoads(output,route,dpr){
-    const key = [hdCanvas.width,hdCanvas.height,dpr,hdView.x,hdView.y,hdView.scale,route?.lane_ids].join(':');
+    const key = [hdCanvas.width,hdCanvas.height,dpr,hdView.x,hdView.y,hdView.scale,$("hd-centers").checked,$("hd-directions").checked,route?.lane_ids].join(':');
     if(key !== roadKey){
         roadKey = key;
         roadLayer.width = hdCanvas.width;
@@ -175,6 +175,64 @@ function paintRoads(ctx,route){
     const dashed=way.subtype.includes('dash');
     hdPolyline(ctx,way.points,way.type==='curbstone'?'#7f9081':'#acb7aa',way.type==='curbstone'?1.4:.8,dashed?[4,5]:[]);
   }
+  paintLaneGuides(ctx);
+}
+
+// 在地图静态层画中线。箭头沿曲线按屏幕距离分布，缩小时减少视觉拥挤。
+function paintLaneGuides(ctx) {
+    const lines = $('hd-centers').checked;
+    const arrows = $('hd-directions').checked;
+    if (!lines && !arrows) return;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const lane of hdMap.lanes) {
+        const points = lane.center;
+        if (!points?.length || !hdVisible(lane.polygon)) continue;
+        if (lines) hdPolyline(ctx, points, hdView.scale < 1.5 ? '#457fc257' : '#3677bead', 1.3, [6,5]);
+        if (!arrows || hdView.scale < 1.4) continue;
+        const pixels = points.map(p => hdScreen(...p));
+        const dist = [0];
+        for (let i = 1; i < pixels.length; i++) {
+            const [x,y] = pixels[i], [u,v] = pixels[i-1];
+            dist.push(dist[i-1] + Math.hypot(x-u,y-v));
+        }
+        const length = dist.at(-1);
+        if (length < 18) continue;
+        const count = Math.max(1, Math.round(length / 105));
+        let i = 1;
+        for (let j = 0; j < count; j++) {
+            const s = (j + 0.5) * length / count;
+            while (i < dist.length - 1 && dist[i] < s) i++;
+            const fraction = (s - dist[i-1]) / (dist[i] - dist[i-1] || 1);
+            const [x,y] = pixels[i-1], dx = pixels[i][0]-x, dy = pixels[i][1]-y;
+            ctx.save();
+            ctx.translate(x + fraction*dx, y + fraction*dy);
+            ctx.rotate(Math.atan2(dy,dx) + (lane.one_way === '-1' ? Math.PI : 0));
+            const k = Math.min(1.35, Math.max(.55, hdView.scale / 5));
+            ctx.scale(k,k);
+            const both = ['no','false','0'].includes(lane.one_way);
+            for (let side = 0; side < (both ? 2 : 1); side++) {
+                ctx.save();
+                if (side) ctx.rotate(Math.PI);
+                if (both) ctx.translate(6,0);
+                ctx.beginPath();
+                ctx.moveTo(7,0);
+                ctx.lineTo(-5,-4.5);
+                ctx.lineTo(-2,0);
+                ctx.lineTo(-5,4.5);
+                ctx.closePath();
+                ctx.lineWidth = 1.6;
+                ctx.strokeStyle = '#ffffffed';
+                ctx.stroke();
+                ctx.fillStyle = '#205fa3';
+                ctx.fill();
+                ctx.restore();
+            }
+            ctx.restore();
+        }
+    }
+    ctx.restore();
 }
 
 const pathLegend = document.createElement('details');
@@ -296,7 +354,7 @@ hdCanvas.addEventListener('pointerup',event=>{
     drawHD();
   }
 });
-for(const id of ['hd-bounds','hd-stops'])$(id).onchange=drawHD;
+for(const id of ['hd-bounds','hd-stops','hd-centers','hd-directions'])$(id).onchange=drawHD;
 $('hd-follow').onchange=()=>{hdLastState=null;refreshHD();};
 $('hd-fit-plan').onclick=hdFitPlan;
 $('hd-fit-map').onclick=()=>{$('hd-follow').checked=false;if(hdMap)hdFit(hdMap.bounds);};

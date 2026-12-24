@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Autoware · 规划观察台</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=module-count-4">
 <link rel="stylesheet" href="params.css"></head>
 <body>
 <header><div class="brand"><span class="brandmark">↗</span><div>Autoware <span class="muted">/ 规划观察台</span></div></div><div id="connection" class="status">连接中</div></header>
@@ -26,7 +26,7 @@
     </div>
 </dialog>
 <section class="hd-panel" id="hd-panel">
-<div class="graph-toolbar"><div><h2>HD Map · 规划结果叠加</h2><span id="hd-status" class="muted">正在读取新宿 Lanelet2 地图</span></div><div class="graph-controls"><label><input type="checkbox" id="hd-follow" checked> 跟随本车</label><label><input type="checkbox" id="hd-bounds"> 可行驶边界</label><label><input type="checkbox" id="hd-stops" checked> 停车与决策点</label><button id="hd-fit-plan">规划范围</button><button id="hd-fit-map">整张地图</button><button id="hd-expand">展开地图</button></div></div>
+<div class="graph-toolbar"><div><h2>HD Map · 规划结果叠加</h2><span id="hd-status" class="muted">正在读取新宿 Lanelet2 地图</span></div><div class="graph-controls"><label><input type="checkbox" id="hd-follow" checked> 跟随本车</label><label title="蓝色虚线，根据左右车道边界计算"><input type="checkbox" id="hd-centers" checked> 车道中线</label><label title="蓝色箭头，放大地图查看行驶方向"><input type="checkbox" id="hd-directions" checked> 行驶方向</label><label><input type="checkbox" id="hd-bounds"> 可行驶边界</label><label><input type="checkbox" id="hd-stops" checked> 停车与决策点</label><button id="hd-fit-plan">规划范围</button><button id="hd-fit-map">整张地图</button><button id="hd-expand">展开地图</button></div></div>
 <div class="map-tools" role="group" aria-label="仿真地图工具">
     <button data-tool="pan" aria-pressed="true" title="拖动地图，点击轨迹点查看信息">✥ 平移</button>
     <button data-tool="initial" title="2D Pose Estimate">↗ 初始位姿</button>
@@ -114,6 +114,6 @@
 </dialog>
 <script src="vendor/dagre.min.js"></script>
 <script src="app.js"></script>
-<script src="graph.js?v=core-view-3"></script>
+<script src="graph.js?v=module-count-4"></script>
 <script src="plugins.js"></script><script src="avoidance.js"></script><script src="hdmap.js"></script>
 <script src="map-tools.js"></script><script src="param-zh.js"></script><script src="params.js"></script></body></html>

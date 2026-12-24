@@ -81,11 +81,31 @@ def build(req):
     return topic, msg
 
 
+def is_sim_launch(process):
+    """匹配 ROS 2 规划仿真启动命令，排除 docker-init 和普通文本参数。"""
+    try:
+        args = (process / "cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return False
+    if args[0].rsplit(b"/", 1)[-1].startswith(b"python"):
+        args = args[1:]
+    if len(args) < 3 or args[0].rsplit(b"/", 1)[-1] != b"ros2" or args[1] != b"launch":
+        return False
+    return (args[2] == b"/sim/config/planning_simulator.launch.xml" or
+            args[2:4] == [b"autoware_launch", b"planning_simulator.launch.xml"])
+
+
 def check_sim():
-    """只控制本地规划仿真；由 Autoware 判断能否进入自动驾驶。"""
-    pid = int(Path("/tmp/autoware-planning-sim.pid").read_text())
-    if b"planning_simulator.launch.xml" not in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0"):
-        raise RuntimeError("未找到规划仿真")
+    """优先核对启动脚本记录的 PID，直接启动的 Docker 容器按进程识别。"""
+    proc = Path("/proc")
+    try:
+        pid = int(Path("/tmp/autoware-planning-sim.pid").read_text())
+    except (OSError, ValueError):
+        pid = None
+    if pid and is_sim_launch(proc / str(pid)):
+        return
+    if not any(is_sim_launch(p) for p in proc.iterdir() if p.name.isdecimal()):
+        raise RuntimeError("未找到运行中的 Autoware 规划仿真，请检查仿真容器")
 
 
 def wait(node, condition, message):

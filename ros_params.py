@@ -3,6 +3,7 @@ import json
 import math
 import re
 import sys
+import time
 
 import rclpy
 from rcl_interfaces.msg import Parameter, ParameterValue
@@ -55,11 +56,50 @@ def decode(kind, text):
     return ParameterValue(type=kind, **{FIELDS[kind]: raw})
 
 
+def module_inventory(node, targets):
+    """只读查询各规划节点的启动模块，空数组、未声明和查询失败分别返回。"""
+    if not isinstance(targets, list) or not 1 <= len(targets) <= 64:
+        raise ValueError("节点数量无效")
+    pending = {}
+    result = {}
+    for target in set(targets):
+        if not re.fullmatch(r"/planning/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+", target):
+            raise ValueError("仅支持 Planning 节点")
+        client = node.create_client(ListParameters, target + "/list_parameters")
+        pending[target] = (client, None, False)
+    deadline = time.monotonic() + 4
+    while pending and time.monotonic() < deadline:
+        rclpy.spin_once(node, timeout_sec=0.025)
+        for target, (client, future, reading) in list(pending.items()):
+            if future is None:
+                if client.service_is_ready():
+                    request = (GetParameters.Request(names=["launch_modules"]) if reading else
+                               ListParameters.Request(prefixes=["launch_modules"], depth=1))
+                    pending[target] = (client, client.call_async(request), reading)
+                continue
+            if not future.done():
+                continue
+            del pending[target]
+            if future.exception():
+                continue
+            response = future.result()
+            if reading:
+                if response.values and response.values[0].type == 9:
+                    result[target] = [v.strip() for v in response.values[0].string_array_value if v.strip()]
+            elif "launch_modules" in response.result.names:
+                pending[target] = (node.create_client(GetParameters, target + "/get_parameters"), None, True)
+            else:
+                result[target] = None
+    return {"modules": result}
+
+
 def process(node, req):
     """读取所有已声明参数，或核对旧值后写入单个参数并回读。"""
     target = req["node"]
     if not re.fullmatch(r"/planning/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+", target):
         raise ValueError("仅支持 Planning 节点")
+    if req["action"] == "modules":
+        return module_inventory(node, req["targets"])
     clients = {}
 
     def call(service, suffix, **kwargs):
