@@ -145,7 +145,16 @@ def main():
                          '/planning/mission_planning/route', '/planning/route') and now - samples.get(topic, {}).get('received_at', 0) < 0.45:
             return
         try:
-            samples[topic] = dict(summarize(msg), received_at=now)
+            sample = dict(summarize(msg), received_at=now)
+            # 同一路线的靠停修正会覆盖 goal_pose，保留首次收到的目标作为对照。
+            if topic in ('/planning/mission_planning/route', '/planning/route') and 'goal' in sample:
+                previous = samples.get(topic, {})
+                uid = sample['raw'].get('uuid')
+                if uid and previous.get('raw', {}).get('uuid') == uid:
+                    sample['original_goal'] = previous.get('original_goal', previous['goal'])
+                else:
+                    sample['original_goal'] = sample['goal']
+            samples[topic] = sample
         except Exception as exc:
             errors.append(topic + ': ' + str(exc))
             del errors[:-8]

@@ -30,8 +30,8 @@
 <div class="map-tools" role="group" aria-label="仿真地图工具">
     <button data-tool="pan" aria-pressed="true" title="拖动地图，点击轨迹点查看信息">✥ 平移</button>
     <button data-tool="initial" title="2D Pose Estimate">↗ 初始位姿</button>
-    <button data-tool="goal" title="2D Goal Pose">⚑ 终点</button>
-    <button data-tool="rough" title="2D Rough Goal Pose">◎ 粗略终点</button>
+    <button data-tool="goal" title="2D Goal Pose">⚑ 固定终点</button>
+    <button data-tool="rough" title="允许 Goal Planner 调整终点，靠停方向由规划配置决定">◎ 允许靠停</button>
     <button data-tool="checkpoint" title="2D Checkpoint Pose">⚐ 途经点</button>
     <button data-tool="pedestrian" title="2D Dummy Pedestrian">行人</button>
     <button data-tool="car" title="2D Dummy Car">小车</button>
@@ -45,7 +45,7 @@
 </div>
 <div class="decision-tools"><strong>实时决策</strong><div id="decision-buttons"></div>
 <button id="decision-all">全部浮窗</button><span>拖动标题栏移动 · 绿色执行中，橙色候选或有决策</span></div>
-<div id="map-feedback" role="status">平移模式下，右键点击障碍物可编辑属性。放置目标时拖出朝向，右键或 Esc 取消。</div>
+<div id="map-feedback" role="status">左键拖动障碍物，松开确认，Esc 取消。右键编辑属性，拖动空白处平移。</div>
 <div class="hd-content"><div class="hd-viewport" id="hd-viewport"><canvas id="hd-canvas"></canvas><div class="hd-coordinates" id="hd-coordinates">map 坐标系 · 单位 m</div><div class="hd-legend"><span>灰色 · 车道 / 路缘</span><span class="ego-line">本车</span><span class="object-line">感知目标 / 决策</span></div></div><aside class="hd-layers"><section id="av-panel">
 <div class="av-top"><strong>静态绕障诊断</strong><span id="av-status">等待模块状态</span><span id="av-total"></span><span id="av-signals"></span></div>
 <div id="av-empty">等待感知数据…</div>
@@ -115,5 +115,5 @@
 <script src="vendor/dagre.min.js"></script>
 <script src="app.js"></script>
 <script src="graph.js?v=module-count-4"></script>
-<script src="plugins.js"></script><script src="avoidance.js"></script><script src="hdmap.js"></script>
-<script src="map-tools.js"></script><script src="param-zh.js"></script><script src="params.js"></script></body></html>
+<script src="plugins.js"></script><script src="avoidance.js"></script><script src="hdmap.js?v=pull-over"></script>
+<script src="map-tools.js?v=drag-object-1"></script><script src="param-zh.js"></script><script src="params.js"></script></body></html>

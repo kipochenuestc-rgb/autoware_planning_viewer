@@ -48,10 +48,10 @@
     run.onclick = () => drive('run');
     stop.onclick = () => drive('stop');
     const help = {
-        pan: '按住左键平移，滚轮缩放，右键点击障碍物编辑属性。',
+        pan: '左键拖动障碍物，拖空白处平移，滚轮缩放，右键编辑属性。',
         initial: '拖出自车初始朝向。请先让仿真车停稳，重新定位后检查路线。',
         goal: '停车后从终点沿车道方向拖动。勾选居中时，西侧测试直路会自动对齐车道。',
-        rough: '拖动指定大致终点和朝向，允许规划器调整最终停车位置。',
+        rough: '沿车道方向拖动设置终点，允许 Goal Planner 寻找靠停位置。左侧演示请使用 Start-PullOver.cmd。',
         checkpoint: '拖动标记途经位置及行驶方向，交由 RViz 路由适配器处理。',
         pedestrian: '拖出行人行走方向。',
         car: '拖出小车的车头方向。',
@@ -69,9 +69,11 @@
     // 一次放置后恢复平移模式，防止误触重复发送。
     function select(tool) {
         if (pending) return;
-        if (gesture && hdCanvas.hasPointerCapture(gesture.id)) hdCanvas.releasePointerCapture(gesture.id);
-        mode = tool;
+        const previous = gesture;
         gesture = null;
+        if (previous && hdCanvas.hasPointerCapture(previous.id)) hdCanvas.releasePointerCapture(previous.id);
+        hdCanvas.style.cursor = '';
+        mode = tool;
         hdDrag = null;
         hdCanvas.classList.toggle('placing', mode !== 'pan');
         for (const button of buttons) button.setAttribute('aria-pressed', button.dataset.tool === mode);
@@ -103,6 +105,29 @@
     // 拖动箭头与路径使用同一地图变换，叠加绘制时保留底图。
     window.drawMapGesture = ctx => {
         if (!gesture) return;
+        if (gesture.obj) {
+            const {obj,x,y} = gesture;
+            const [sx,sy] = hdScreen(x,y);
+            const [ox,oy] = hdScreen(obj.x,obj.y);
+            ctx.save();
+            ctx.strokeStyle = '#1262a6';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([5,4]);
+            ctx.beginPath();
+            ctx.moveTo(ox,oy);
+            ctx.lineTo(sx,sy);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.translate(sx,sy);
+            ctx.rotate(-obj.yaw);
+            const l = Math.max(5,Math.min(250,obj.length*hdView.scale));
+            const w = Math.max(5,Math.min(120,obj.width*hdView.scale));
+            ctx.fillStyle = '#459ee599';
+            ctx.fillRect(-l/2,-w/2,l,w);
+            ctx.strokeRect(-l/2,-w/2,l,w);
+            ctx.restore();
+            return;
+        }
         const {x,y,yaw,length} = gesture;
         ctx.save();
         ctx.translate(...hdScreen(x,y));
@@ -136,7 +161,7 @@
     // ROS 发送确认与路线规划成功分别反馈，避免把已发送误认为已到达。
     async function send(payload) {
         if (pending) return;
-        const label = payload.action === 'clear' ? '清空模拟目标' :
+        const label = payload.action === 'edit' ? '移动障碍物' : payload.action === 'clear' ? '清空模拟目标' :
             buttons.find(b => b.dataset.tool === payload.action).textContent;
         pending = true;
         for (const b of [...buttons, speed, clear]) b.disabled = true;
@@ -168,6 +193,16 @@
     // 纵轴方向由 hdWorld 转换，航向角从地图 X 正方向逆时针计算。
     function update(e) {
         const [x,y] = point(e);
+        // 保留鼠标相对车身中心的抓取偏移，只在松手时发送一次。
+        if (gesture.obj) {
+            gesture.x = x + gesture.dx;
+            gesture.y = y + gesture.dy;
+            const d = Math.hypot(gesture.x-gesture.obj.x, gesture.y-gesture.obj.y);
+            status('移动障碍物 · ' + d.toFixed(2) + ' m · X ' + gesture.x.toFixed(2) +
+                ' · Y ' + gesture.y.toFixed(2) + ' · 松开确认，Esc 取消');
+            drawHD();
+            return;
+        }
         gesture.yaw = Math.atan2(y-gesture.y,x-gesture.x);
         gesture.length = Math.hypot(y-gesture.y,x-gesture.x)*hdView.scale;
         status(help[mode] + '  X ' + gesture.x.toFixed(2) + ' · Y ' + gesture.y.toFixed(2) +
@@ -184,21 +219,48 @@
     };
 
     hdCanvas.addEventListener('pointerdown', e => {
-        if (mode === 'pan') return;
+        if (gesture) {
+            e.stopImmediatePropagation();
+            return;
+        }
+        const obj = mode === 'pan' && hdMap && e.button === 0 && hitObject(e);
+        if (mode === 'pan' && !obj) return;
         e.stopImmediatePropagation();
-        if (!hdMap || gesture || e.button !== 0) return;
+        if (!hdMap || pending || changing || e.button !== 0) return;
+        if (obj && !kinds[obj.label]) return status('仅支持拖动小车、公交车和行人。',true);
         if ($('pause').checked) return status('请先取消暂停画面，再在实时地图中放置。',true);
         if (objects.has(mode) && (!speed.value || !speed.reportValidity())) return;
         $('hd-follow').checked = false;
         const [x,y] = point(e);
-        gesture = {id:e.pointerId,x,y,yaw:0,length:0};
+        if (obj) {
+            gesture = {id:e.pointerId,obj,x:obj.x,y:obj.y,dx:obj.x-x,dy:obj.y-y};
+            hdCanvas.style.cursor = 'grabbing';
+        } else {
+            gesture = {id:e.pointerId,x,y,yaw:0,length:0};
+        }
         hdCanvas.setPointerCapture(e.pointerId);
         drawHD();
     }, true);
     hdCanvas.addEventListener('pointermove', e => {
         if (gesture?.id === e.pointerId) update(e);
+        else if (!gesture && mode === 'pan' && !hdDrag) {
+            hdCanvas.style.cursor = !pending && hitObject(e) ? 'move' : '';
+        }
     }, true);
     hdCanvas.addEventListener('pointerup', e => {
+        if (gesture?.obj && gesture.id === e.pointerId) {
+            e.stopImmediatePropagation();
+            update(e);
+            const {obj,x,y} = gesture;
+            const rect = hdCanvas.getBoundingClientRect();
+            select('pan');
+            if ($('pause').checked || e.clientX < rect.left || e.clientX >= rect.right ||
+                e.clientY < rect.top || e.clientY >= rect.bottom) return status('已取消移动');
+            if (Math.hypot(x-obj.x,y-obj.y)*hdView.scale < 3) return;
+            const {uuid,yaw,speed,length,width,height} = obj;
+            send({action:'edit',move:true,kind:kinds[obj.label],uuid,x,y,yaw,speed,length,width,height});
+            return;
+        }
         if (mode === 'pan') return;
         e.stopImmediatePropagation();
         if (gesture?.id !== e.pointerId) return;
@@ -300,14 +362,20 @@
     }
     hdCanvas.addEventListener('contextmenu', e => {
         e.preventDefault();
-        const obj = mode === 'pan' && !pending && hitObject(e);
+        const obj = !gesture && mode === 'pan' && !pending && hitObject(e);
         select('pan');
         if (obj) editObject(obj);
+    });
+    hdCanvas.addEventListener('pointercancel', e => {
+        if (gesture?.id === e.pointerId) select('pan');
     });
     hdCanvas.addEventListener('lostpointercapture', e => {
         if (gesture?.id === e.pointerId) select('pan');
     });
     window.addEventListener('keydown', e => {
-        if (e.key === 'Escape' && mode !== 'pan') select('pan');
+        if (e.key === 'Escape' && (gesture || mode !== 'pan')) {
+            e.preventDefault();
+            select('pan');
+        }
     });
 })();

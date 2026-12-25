@@ -316,7 +316,7 @@ function paintTraffic(ctx,routeState,route,w,h){
     ctx.fillStyle='#183e36';ctx.strokeStyle='white';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(length*.5,0);ctx.lineTo(length*.2,-width*.5);ctx.lineTo(-length*.5,-width*.5);ctx.lineTo(-length*.5,width*.5);ctx.lineTo(length*.2,width*.5);ctx.closePath();ctx.fill();ctx.stroke();ctx.restore();
     ctx.fillStyle='#183e36';ctx.font='bold 11px Inter,sans-serif';ctx.fillText('EGO · '+ego.speed.toFixed(2)+' m/s',x+12,y+23);
   }
-  if(route?.goal){const [x,y]=hdScreen(...route.goal);ctx.strokeStyle='#087f69';ctx.lineWidth=2;ctx.strokeRect(x-6,y-6,12,12);ctx.fillStyle='#087f69';ctx.fillText('GOAL',x+10,y);}
+  if (route?.goal) drawParkingGoal(ctx,route);
   window.drawMapGesture?.(ctx);
   const scaleMeters=[1,2,5,10,20,50,100,200,500].find(m=>m*hdView.scale>=65)||500;
   const px=scaleMeters*hdView.scale;ctx.strokeStyle='#314f42';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(w-25-px,h-28);ctx.lineTo(w-25,h-28);ctx.stroke();ctx.fillStyle='#314f42';ctx.font='11px Inter,sans-serif';ctx.fillText(scaleMeters+' m',w-25-px,h-36);
@@ -376,3 +376,38 @@ motion.onmessage = event => {
 };
 document.addEventListener('visibilitychange', drawHD);
 window.addEventListener('planning-update', refreshHD);
+
+
+// 只接受同一路线的修正目标，避免切换任务后显示上次的靠停点。
+function drawParkingGoal(ctx, route) {
+    const modified = state.samples['/planning/scenario_planning/modified_goal']?.raw;
+    const id = route.raw?.uuid?.uuid;
+    const matches = route.raw?.allow_modification && id?.length &&
+        JSON.stringify(id) === JSON.stringify(modified?.uuid?.uuid);
+    const pose = matches && modified?.pose;
+    const original = route.original_goal || route.goal;
+    const [x,y] = hdScreen(...original);
+    ctx.save();
+    ctx.font = 'bold 12px Microsoft YaHei, sans-serif';
+    ctx.strokeStyle = ctx.fillStyle = '#087f69';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x-6,y-6,12,12);
+    ctx.fillText(pose ? '原始终点' : route.raw?.allow_modification ? '终点 · 允许靠停' : '固定终点', x+10,y+16);
+    if (pose) {
+        const {position:p,orientation:q} = pose;
+        const [u,v] = hdScreen(p.x,p.y);
+        const yaw = Math.atan2(2*(q.w*q.z+q.x*q.y),1-2*(q.y*q.y+q.z*q.z));
+        const shift = (p.y-original[1])*Math.cos(yaw)-(p.x-original[0])*Math.sin(yaw);
+        ctx.strokeStyle = ctx.fillStyle = '#9b4707';
+        ctx.beginPath();
+        ctx.moveTo(x,y);
+        ctx.lineTo(u,v);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(u,v,5,0,2*Math.PI);
+        ctx.fill();
+        const delta = Math.abs(shift)>0.01 ? ' · 向'+(shift>0?'左':'右')+' '+Math.abs(shift).toFixed(2)+' m' : '';
+        ctx.fillText('靠停目标'+delta,u+10,v-12);
+    }
+    ctx.restore();
+}
